@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cards Against Humanity</title>
+  <!-- Main stylesheet for theming, layout, card styling, and animations -->
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div class="container">
+
+    <!-- ============================================================
+         Hero section -- Page title and tagline
+         ============================================================ -->
+    <header class="hero">
+      <h1>Cards Against Humanity</h1>
+      <p class="subtitle">A party game for horrible people</p>
+    </header>
+
+    <!-- ============================================================
+         Main actions -- Two-column grid with Create and Join panels.
+         On mobile (<640px) this collapses to a single column via CSS.
+         ============================================================ -->
+    <div class="main-actions">
+
+      <!-- --------------------------------------------------------
+           Create Game panel
+           The deck list is dynamically populated by main.js with
+           checkboxes for each available deck. Default decks are
+           pre-checked and disabled. The "Create Game" button sends
+           a POST to /api/games with the selected deck IDs.
+           -------------------------------------------------------- -->
+      <div class="card-panel">
+        <h2>Create Game</h2>
+        <div class="deck-selection">
+          <h3>Select Decks</h3>
+          <!-- Dynamic area: main.js replaces this placeholder with
+               checkbox items for each deck loaded from /api/decks -->
+          <div id="deck-list" class="deck-list">
+            <p class="loading">Loading decks...</p>
+          </div>
+        </div>
+        <button id="create-game-btn" class="btn btn-primary">Create Game</button>
+      </div>
+
+      <!-- --------------------------------------------------------
+           Join Game panel
+           Players enter the six-character game code and their display
+           name. Pressing Enter in the code field moves focus to the
+           name field; pressing Enter in the name field triggers Join.
+           The player name is saved to sessionStorage for use on the
+           game page.
+           -------------------------------------------------------- -->
+      <div class="card-panel">
+        <h2>Join Game</h2>
+        <div class="form-group">
+          <label for="game-code">Game Code</label>
+          <input type="text" id="game-code" placeholder="e.g. A3F8KQ" maxlength="6" autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label for="player-name">Your Name</label>
+          <input type="text" id="player-name" placeholder="Enter your name" maxlength="20" autocomplete="off">
+        </div>
+        <button id="join-game-btn" class="btn btn-secondary">Join Game</button>
+      </div>
+    </div>
+
+    <!-- ============================================================
+         Upload Custom Deck panel
+         Allows users to import their own black and white cards via a
+         CSV file. The CSV is uploaded to /api/decks/upload as multipart
+         form data. After a successful upload the result area displays
+         the number of imported and skipped cards, and the deck list
+         above is automatically refreshed.
+         ============================================================ -->
+    <div class="card-panel upload-panel">
+      <h2>Upload Custom Deck</h2>
+      <div class="form-group">
+        <label for="deck-name">Deck Name</label>
+        <input type="text" id="deck-name" placeholder="My Custom Deck" maxlength="100">
+      </div>
+      <div class="form-group">
+        <label for="deck-description">Description (optional)</label>
+        <input type="text" id="deck-description" placeholder="A brief description">
+      </div>
+      <div class="form-group">
+        <label for="deck-file">CSV File</label>
+        <!-- Only .csv files are accepted for deck upload -->
+        <input type="file" id="deck-file" accept=".csv">
+      </div>
+      <button id="upload-deck-btn" class="btn btn-accent">Upload Deck</button>
+      <!-- Dynamic result area: hidden by default, shown with a success
+           or error class after the upload completes -->
+      <div id="upload-result" class="upload-result"></div>
+    </div>
+  </div>
+
+  <!-- Toast notification container -- positioned fixed at bottom-right.
+       Toast elements are dynamically appended here by showToast(). -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- Landing page logic: deck loading, game creation, join, and upload -->
+  <script src="/js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,83 @@
+---
+title: Database Entity-Relationship Diagram
+---
+erDiagram
+    decks {
+        int id PK
+        varchar name
+        text description
+        boolean is_default
+        datetime created_at
+    }
+
+    cards {
+        int id PK
+        int deck_id FK
+        enum card_type "white | black"
+        text text
+        int pick
+    }
+
+    games {
+        int id PK
+        varchar code UK
+        enum status "lobby | playing | finished"
+        int current_round
+        int max_points
+        int czar_player_id FK
+        int black_card_id FK
+        datetime created_at
+        datetime updated_at
+    }
+
+    game_decks {
+        int id PK
+        int game_id FK
+        int deck_id FK
+    }
+
+    players {
+        int id PK
+        int game_id FK
+        varchar nickname
+        varchar socket_id
+        int score
+        boolean is_host
+        boolean is_connected
+        int czar_order
+        datetime created_at
+    }
+
+    player_hand {
+        int id PK
+        int player_id FK
+        int card_id FK
+    }
+
+    round_submissions {
+        int id PK
+        int game_id FK
+        int player_id FK
+        int card_id FK
+        int round_number
+        int card_order
+        boolean is_winner
+    }
+
+    discard_pile {
+        int id PK
+        int game_id FK
+        int card_id FK
+    }
+
+    decks ||--o{ cards : "contains"
+    decks ||--o{ game_decks : "selected in"
+    games ||--o{ game_decks : "uses"
+    games ||--o{ players : "has"
+    games ||--o{ round_submissions : "receives"
+    games ||--o{ discard_pile : "tracks used"
+    players ||--o{ player_hand : "holds"
+    players ||--o{ round_submissions : "submits"
+    cards ||--o{ player_hand : "dealt to"
+    cards ||--o{ round_submissions : "played as"
+    cards ||--o{ discard_pile : "discarded to"

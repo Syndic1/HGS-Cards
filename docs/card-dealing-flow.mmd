@@ -1,0 +1,38 @@
+---
+title: Card Dealing and Hand Management
+---
+flowchart TD
+    A([Round starts]) --> B[Determine cards needed<br/>for each player]
+
+    B --> C{Player hand size<br/>< 10 cards?}
+
+    C -->|Yes| D[Calculate deficit:<br/>10 minus current hand size]
+    C -->|No| E[Player hand is full<br/>-- skip dealing]
+
+    D --> F{Enough white cards<br/>remain in deck?}
+
+    F -->|Yes| G[Draw cards from deck<br/>randomly]
+    F -->|No| H[Reshuffle discard pile<br/>back into deck]
+    H --> I{Deck has cards<br/>after reshuffle?}
+    I -->|Yes| G
+    I -->|No| J[Deal what is available]
+
+    G --> K[Insert cards into<br/>player_hand table]
+    J --> K
+
+    K --> L{More players<br/>to deal to?}
+    L -->|Yes| C
+    L -->|No| M[All hands filled]
+
+    E --> L
+
+    M --> N([Players submit<br/>white cards])
+
+    N --> O[Remove played cards<br/>from player_hand]
+    O --> P[Insert played cards into<br/>round_submissions]
+
+    P --> Q{Round complete?}
+
+    Q -->|Yes| R[Move submitted cards<br/>to discard_pile]
+    R --> S[Move black card<br/>to discard_pile]
+    S --> T([Next round<br/>begins])

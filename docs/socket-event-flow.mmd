@@ -1,0 +1,52 @@
+---
+title: Socket.IO Event Flow -- One Complete Round
+---
+sequenceDiagram
+    participant P1 as Player 1
+    participant P2 as Player 2
+    participant C as Card Czar
+    participant S as Server
+
+    Note over S: Round begins
+
+    S->>S: Draw black card, rotate Czar,<br/>fill all hands to 10 cards
+
+    S->>P1: new_round {blackCard, hand, czar, round}
+    S->>P2: new_round {blackCard, hand, czar, round}
+    S->>C: new_round {blackCard, hand, czar, round}
+
+    Note over S: 90-second round timer starts
+
+    P1->>S: play_cards {cardIds}
+    S->>P2: player_played {playerId: P1}
+    S->>C: player_played {playerId: P1}
+
+    P2->>S: play_cards {cardIds}
+    S->>P1: player_played {playerId: P2}
+    S->>C: player_played {playerId: P2}
+
+    Note over S: All non-czar players have submitted
+
+    S->>S: Shuffle submissions
+
+    S->>P1: all_played {submissions}
+    S->>P2: all_played {submissions}
+    S->>C: all_played {submissions}
+
+    Note over C: Czar reviews submissions
+
+    C->>S: czar_pick_winner {playerId}
+
+    S->>S: Award point to winner,<br/>check if score >= max points
+
+    S->>P1: round_winner {winner, card, scores}
+    S->>P2: round_winner {winner, card, scores}
+    S->>C: round_winner {winner, card, scores}
+
+    alt Score >= max points
+        S->>P1: game_over {scores, winner}
+        S->>P2: game_over {scores, winner}
+        S->>C: game_over {scores, winner}
+    else Score < max points
+        Note over S: Next round begins
+    end

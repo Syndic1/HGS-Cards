@@ -1,0 +1,1139 @@
+/* =============================================================================
+   style.css
+   Main stylesheet for Cards Against Humanity web game.
+
+   Theming approach:
+     All colours are defined as CSS custom properties on :root, making it
+     straightforward to adjust the palette or introduce alternative themes
+     (e.g. light mode) by overriding the variables. The colour scheme uses a
+     dark navy/indigo background palette with a bold red accent colour.
+
+   Layout techniques:
+     - CSS Grid is used for the landing page two-column layout, the lobby
+       content, and the main game layout (scoreboard sidebar + game area).
+     - Flexbox is used within components (buttons, cards, player lists,
+       the player hand strip, and toast containers).
+
+   Card styling:
+     - White cards use an off-white background (#f5f5f0) with dark text,
+       rounded corners, and a subtle shadow for a tactile appearance.
+     - Black cards use a near-black background (#1a1a1a) with white text,
+       a dark border, and slightly larger dimensions.
+     - Both card types share a base `.card` class with common padding,
+       border-radius, and hover/selected transition effects.
+
+   Key animations:
+     - Toast notifications slide in from the right and fade out after 2.7s.
+     - The round history panel slides in/out from the right edge via CSS
+       transform transitions.
+     - The timer bar width transitions smoothly (1s linear) each second.
+     - White cards lift on hover (translateY) and gain an accent glow when
+       selected.
+   ============================================================================= */
+
+/* =============================================================================
+   CSS Custom Properties -- Global colour palette and spacing tokens.
+
+   These variables centralise all colour values used throughout the stylesheet.
+   Changing a variable here updates every element that references it.
+
+   Palette overview:
+     --bg-primary / --bg-secondary / --bg-panel  Dark navy backgrounds
+     --text-primary / --text-secondary / --text-muted  Light text hierarchy
+     --accent / --accent-hover  Bold red for primary actions and highlights
+     --accent-secondary  Deep purple for secondary buttons
+     --green  Success colour (round winners, positive feedback)
+     --yellow  Warning colour (Card Czar highlights, timer warnings)
+     --white-card-bg / --white-card-text  White card appearance
+     --black-card-bg / --black-card-text / --black-card-border  Black card appearance
+     --border  Subtle border colour for panels and dividers
+     --shadow  Box-shadow colour with transparency
+     --radius / --radius-sm  Border-radius tokens for consistent rounding
+   ============================================================================= */
+:root {
+  --bg-primary: #1a1a2e;
+  --bg-secondary: #16213e;
+  --bg-panel: #0f3460;
+  --bg-card: #1a1a2e;
+  --text-primary: #e4e4e4;
+  --text-secondary: #a0a0b0;
+  --text-muted: #6c6c80;
+  --accent: #e94560;
+  --accent-hover: #ff6b81;
+  --accent-secondary: #533483;
+  --green: #2ecc71;
+  --yellow: #f1c40f;
+  --white-card-bg: #f5f5f0;
+  --white-card-text: #1a1a1a;
+  --black-card-bg: #1a1a1a;
+  --black-card-text: #ffffff;
+  --black-card-border: #333;
+  --border: #2a2a4a;
+  --shadow: rgba(0, 0, 0, 0.4);
+  --radius: 12px;
+  --radius-sm: 8px;
+}
+
+/* =============================================================================
+   Reset & Base styles
+   Universal box-sizing reset and sensible body defaults. The system font stack
+   provides a native feel across all platforms.
+   ============================================================================= */
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  font-size: 16px;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, sans-serif;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  min-height: 100vh;
+  line-height: 1.5;
+}
+
+/* Link colours use the accent palette */
+a { color: var(--accent); text-decoration: none; }
+a:hover { color: var(--accent-hover); }
+
+/* =============================================================================
+   Container -- Centred content wrapper with max-width constraint.
+   Used on the landing page and lobby views.
+   ============================================================================= */
+.container {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 20px;
+}
+
+/* =============================================================================
+   Hero section -- Landing page title and subtitle.
+   ============================================================================= */
+.hero {
+  text-align: center;
+  padding: 40px 0 20px;
+}
+
+.hero h1 {
+  font-size: 2.5rem;
+  font-weight: 900;
+  letter-spacing: -1px;
+  margin-bottom: 8px;
+}
+
+/* Subtitle styled in muted colour with italic to distinguish from the heading */
+.subtitle {
+  color: var(--text-secondary);
+  font-size: 1.1rem;
+  font-style: italic;
+}
+
+/* =============================================================================
+   Buttons -- Shared base styles and variant classes.
+
+   .btn           Base button with padding, border-radius, and hover lift effect
+   .btn-primary   Red accent background for primary actions (Create Game, Submit)
+   .btn-secondary Dark panel background with border for secondary actions (Join)
+   .btn-accent    Purple background for tertiary actions (Upload Deck)
+   .btn-small     Compact sizing for inline controls (Copy, points selectors)
+   .btn-large     Full-width large button for prominent actions (Start Game)
+   .btn-group     Flexbox row of buttons (points-to-win selector)
+   ============================================================================= */
+.btn {
+  display: inline-block;
+  padding: 10px 20px;
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  text-align: center;
+}
+
+/* Subtle lift on hover for tactile feedback */
+.btn:hover { transform: translateY(-1px); }
+.btn:active { transform: translateY(0); }
+/* Disabled state: reduced opacity and no pointer interaction */
+.btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
+.btn-primary { background: var(--accent); color: #fff; }
+.btn-primary:hover { background: var(--accent-hover); }
+
+.btn-secondary { background: var(--bg-panel); color: var(--text-primary); border: 1px solid var(--border); }
+.btn-secondary:hover { background: var(--accent-secondary); }
+
+.btn-accent { background: var(--accent-secondary); color: #fff; }
+.btn-accent:hover { background: #6b44a0; }
+
+.btn-small { padding: 6px 14px; font-size: 0.85rem; }
+
+.btn-large { padding: 14px 32px; font-size: 1.1rem; width: 100%; }
+
+/* Flexbox row for grouping related buttons (e.g. points-to-win options) */
+.btn-group {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Active state within a button group -- highlighted with the accent colour */
+.btn-group .btn.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* =============================================================================
+   Panels -- Card-style containers used throughout the UI.
+   Dark secondary background with a subtle border and rounded corners.
+   ============================================================================= */
+.card-panel {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px;
+  margin-bottom: 20px;
+}
+
+.card-panel h2 {
+  font-size: 1.3rem;
+  margin-bottom: 16px;
+  color: var(--text-primary);
+}
+
+.card-panel h3 {
+  font-size: 1rem;
+  margin-bottom: 10px;
+  color: var(--text-secondary);
+}
+
+/* =============================================================================
+   Forms -- Input styling for text fields and file inputs.
+   Dark background inputs that blend with the panel aesthetic.
+   ============================================================================= */
+.form-group {
+  margin-bottom: 16px;
+}
+
+.form-group label {
+  display: block;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+  font-weight: 500;
+}
+
+input[type="text"],
+input[type="file"] {
+  width: 100%;
+  padding: 10px 14px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 1rem;
+  transition: border-color 0.2s;
+}
+
+/* Accent border on focus for clear input state indication */
+input[type="text"]:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+input[type="text"]::placeholder {
+  color: var(--text-muted);
+}
+
+input[type="file"] {
+  padding: 8px;
+}
+
+/* =============================================================================
+   Main Actions -- Landing page two-column grid.
+   Uses CSS Grid to place the Create Game and Join Game panels side by side.
+   Collapses to a single column on small screens (see media query below).
+   ============================================================================= */
+.main-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  margin-bottom: 20px;
+}
+
+/* Mobile breakpoint (640px): Stack the Create/Join panels vertically
+   and reduce the hero heading size for smaller viewports. */
+@media (max-width: 640px) {
+  .main-actions { grid-template-columns: 1fr; }
+  .hero h1 { font-size: 1.8rem; }
+}
+
+/* =============================================================================
+   Deck List -- Scrollable list of deck items with checkboxes.
+   Used on both the landing page (deck selection) and in the lobby settings.
+   ============================================================================= */
+.deck-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 200px;
+  overflow-y: auto;
+  margin-bottom: 12px;
+}
+
+/* Individual deck row: checkbox, name, card count, and optional delete button */
+.deck-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--bg-primary);
+  border-radius: var(--radius-sm);
+  font-size: 0.9rem;
+}
+
+/* Checkbox styled with the accent colour */
+.deck-item input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+/* Deck name takes up remaining space */
+.deck-item .deck-name { flex: 1; font-weight: 500; }
+/* Card count (e.g. "25B / 60W") in muted text */
+.deck-item .deck-count { color: var(--text-muted); font-size: 0.8rem; }
+/* "Played N time(s)" label -- subtle italic text */
+.deck-item .deck-played { color: var(--text-muted); font-size: 0.75rem; font-style: italic; opacity: 0.7; }
+/* Delete button for custom (non-default) decks */
+.deck-item .deck-delete {
+  background: none; border: none; color: var(--accent);
+  cursor: pointer; font-size: 1.1rem; padding: 0 4px;
+}
+.deck-item .deck-delete:hover { color: var(--accent-hover); }
+
+/* =============================================================================
+   Upload panel -- Centred, narrower panel for the custom deck upload form.
+   ============================================================================= */
+.upload-panel { max-width: 600px; margin: 0 auto; }
+
+/* Upload result feedback area -- hidden by default (display: none).
+   Shown with .success or .error class after an upload attempt. */
+.upload-result {
+  margin-top: 12px;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  font-size: 0.9rem;
+  display: none;
+}
+
+/* Success state: green-tinted background with green text */
+.upload-result.success { display: block; background: rgba(46, 204, 113, 0.15); color: var(--green); }
+/* Error state: red-tinted background with accent text */
+.upload-result.error { display: block; background: rgba(233, 69, 96, 0.15); color: var(--accent); }
+
+/* Generic loading/empty state text */
+.loading { color: var(--text-muted); font-style: italic; }
+
+/* =============================================================================
+   Lobby styles -- Pre-game waiting area.
+   ============================================================================= */
+
+/* Lobby header with game title and shareable game code */
+.lobby-header {
+  text-align: center;
+  padding: 20px 0;
+}
+
+.lobby-header h1 {
+  font-size: 1.8rem;
+  margin-bottom: 12px;
+}
+
+/* Game code display: inline flex row with the code prominently styled */
+.game-code-display {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 1rem;
+}
+
+/* The game code itself: large, bold, wide letter-spacing with an accent border */
+.game-code-display .code {
+  font-size: 2rem;
+  font-weight: 900;
+  letter-spacing: 4px;
+  color: var(--accent);
+  background: var(--bg-secondary);
+  padding: 8px 20px;
+  border-radius: var(--radius-sm);
+  border: 2px solid var(--accent);
+}
+
+/* Two-column grid for the lobby content (players + host settings).
+   Collapses to single column on mobile (see media query below). */
+.lobby-content {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+
+/* Mobile breakpoint (640px): Stack lobby panels vertically */
+@media (max-width: 640px) {
+  .lobby-content { grid-template-columns: 1fr; }
+}
+
+/* Player list in the lobby -- unstyled list with flex-row items */
+.player-list {
+  list-style: none;
+}
+
+.player-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-primary);
+  border-radius: var(--radius-sm);
+  margin-bottom: 6px;
+  font-weight: 500;
+}
+
+/* Disconnected players are shown with reduced opacity */
+.player-list li.disconnected { opacity: 0.4; }
+
+/* Player name fills available space; badges and scores are fixed-width */
+.player-name { flex: 1; }
+
+/* Badges for the host and Card Czar roles -- small pill-shaped labels */
+.host-badge, .czar-badge {
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  border-radius: 20px;
+  font-weight: 700;
+}
+
+/* Host badge: red accent background */
+.host-badge { background: var(--accent); color: #fff; }
+/* Card Czar badge: yellow background with dark text */
+.czar-badge { background: var(--yellow); color: #000; }
+
+/* Player score display in the scoreboard */
+.player-score {
+  font-weight: 700;
+  color: var(--accent);
+  min-width: 30px;
+  text-align: right;
+}
+
+/* Connected player count text below the lobby player list */
+.player-count {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  margin-top: 8px;
+}
+
+/* =============================================================================
+   Game Layout -- CSS Grid structure for the active game view.
+
+   Desktop layout (3 regions):
+     +------------------+------------------------------+
+     |    Top bar (full width, round info + timer)      |
+     +------------------+------------------------------+
+     | Scoreboard       | Game main area               |
+     | (200px sidebar)  | (black card, submissions,    |
+     |                  |  round result)                |
+     +------------------+------------------------------+
+     | Hand area (full width, player's white cards)     |
+     +--------------------------------------------------+
+
+   On mobile (<768px) the sidebar collapses into a horizontal strip.
+   ============================================================================= */
+.game-layout {
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  grid-template-rows: auto 1fr auto;
+  min-height: 100vh;
+}
+
+/* Top bar spans the full width of the grid (both columns) */
+.game-topbar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  padding: 10px 16px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
+  gap: 16px;
+}
+
+/* Round number and game code in the top bar */
+.game-info {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-shrink: 0;
+}
+
+.round-label {
+  font-weight: 700;
+  font-size: 1rem;
+}
+
+/* Small game code reference in the top bar, muted and letter-spaced */
+.game-code-small {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  letter-spacing: 2px;
+}
+
+/* =============================================================================
+   Timer bar -- Countdown indicator for each round.
+   The outer container provides a dark track; the inner fill element animates
+   its width from 100% to 0% over the round duration. The CSS transition
+   property creates smooth animation for each 1-second tick update from JS.
+   ============================================================================= */
+.timer-bar {
+  flex: 1;
+  height: 6px;
+  background: var(--bg-primary);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+/* Timer fill: animated width with a 1-second linear transition.
+   Colour changes via class modifiers as time runs out. */
+.timer-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 3px;
+  width: 100%;
+  transition: width 1s linear;
+}
+
+/* Warning state (below 40% remaining): yellow fill */
+.timer-fill.warning { background: var(--yellow); }
+/* Danger state (below 20% remaining): red fill */
+.timer-fill.danger { background: #e74c3c; }
+
+/* =============================================================================
+   Scoreboard -- Left sidebar during gameplay showing player rankings.
+   On desktop this is a fixed-width column; on mobile it becomes a horizontal
+   scrollable strip (see media query below).
+   ============================================================================= */
+.scoreboard {
+  background: var(--bg-secondary);
+  border-right: 1px solid var(--border);
+  padding: 16px;
+  overflow-y: auto;
+}
+
+.scoreboard h3 {
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+  margin-bottom: 10px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.scoreboard ul { list-style: none; }
+
+.scoreboard li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  margin-bottom: 4px;
+  font-size: 0.85rem;
+}
+
+/* Highlight the current Card Czar's row with a subtle yellow tint */
+.scoreboard li.is-czar { background: rgba(241, 196, 15, 0.1); }
+/* Dim disconnected players */
+.scoreboard li.disconnected { opacity: 0.4; }
+
+/* =============================================================================
+   Game Main area -- Central column for the black card, status, submissions,
+   and round results. Uses flexbox column layout centred horizontally.
+   ============================================================================= */
+.game-main {
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow-y: auto;
+}
+
+/* Black card display area with the Card Czar label below */
+.black-card-area {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 20px;
+}
+
+/* Card Czar label: yellow text identifying the current round's judge */
+.czar-label {
+  margin-top: 8px;
+  font-size: 0.9rem;
+  color: var(--yellow);
+  font-weight: 600;
+}
+
+/* =============================================================================
+   Cards -- Shared base styles and type-specific overrides.
+
+   Base `.card` class:
+     - Rounded corners (--radius: 12px) for a physical card feel
+     - Padding and min/max dimensions to keep cards uniformly sized
+     - Box shadow for depth/elevation
+     - Transition on transform and box-shadow for hover and selection effects
+
+   `.black-card`:
+     - Near-black background with white text and a dark border
+     - Slightly larger than white cards for visual prominence
+     - Blank slots (underscores in the prompt text) are rendered as inline
+       spans with a white bottom border by the JS card factory
+
+   `.white-card`:
+     - Off-white background with dark text (simulating a physical card)
+     - Light border with pointer cursor (selectable from the player's hand)
+     - Lifts on hover (translateY -8px) and gains a shadow
+     - When selected: accent border glow, further lift (translateY -12px)
+
+   `.pick-badge`:
+     - Small circular accent badge in the top-right corner of a white card
+     - Shows the pick-order number for multi-pick rounds (e.g. "1", "2")
+   ============================================================================= */
+.card {
+  border-radius: var(--radius);
+  padding: 20px;
+  min-width: 180px;
+  max-width: 260px;
+  min-height: 200px;
+  display: flex;
+  align-items: flex-start;
+  box-shadow: 0 4px 12px var(--shadow);
+  transition: transform 0.2s, box-shadow 0.2s;
+  position: relative;
+  cursor: default;
+}
+
+.card .card-text {
+  font-size: 0.95rem;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+/* Black card: the round's prompt card with blank slots for white card answers */
+.black-card {
+  background: var(--black-card-bg);
+  color: var(--black-card-text);
+  border: 2px solid var(--black-card-border);
+  min-width: 240px;
+  max-width: 340px;
+  min-height: 220px;
+}
+
+.black-card .card-text { font-size: 1.1rem; }
+
+/* White card: response cards in the player's hand */
+.white-card {
+  background: var(--white-card-bg);
+  color: var(--white-card-text);
+  border: 2px solid #ddd;
+  cursor: pointer;
+}
+
+/* Hover effect: lift the card and increase shadow for depth */
+.white-card:hover {
+  transform: translateY(-8px);
+  box-shadow: 0 8px 20px var(--shadow);
+}
+
+/* Selected state: accent border glow and greater lift */
+.white-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent), 0 8px 20px var(--shadow);
+  transform: translateY(-12px);
+}
+
+/* Pick-order badge: numbered circle in the top-right corner of a white card.
+   Shown during multi-pick rounds to indicate the order of selection. */
+.white-card .pick-badge {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 28px;
+  height: 28px;
+  background: var(--accent);
+  color: #fff;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+/* =============================================================================
+   Player Hand area -- Horizontal scrollable strip of white cards.
+
+   The hand area spans the full grid width at the bottom of the game layout.
+   Cards are laid out in a flex row with horizontal overflow scrolling.
+   CSS scroll-snap (proximity mode) provides a satisfying browsing experience
+   on touch devices, snapping cards to the left edge as the user scrolls.
+   ============================================================================= */
+.hand-area {
+  grid-column: 1 / -1;
+  background: var(--bg-secondary);
+  border-top: 1px solid var(--border);
+  padding: 16px;
+}
+
+/* Label above the hand: uppercase muted text (e.g. "YOUR HAND") */
+.hand-label {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  margin-bottom: 10px;
+}
+
+/* Horizontal flex layout with scroll-snap for card browsing */
+.player-hand {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  scroll-snap-type: x proximity;
+}
+
+/* Cards within the hand are slightly smaller than standalone cards */
+.player-hand .card {
+  min-width: 150px;
+  max-width: 160px;
+  min-height: 160px;
+  flex-shrink: 0;
+  scroll-snap-align: start;
+}
+
+.player-hand .card .card-text {
+  font-size: 0.85rem;
+}
+
+/* Submit button positioned below the hand strip */
+#submit-cards-btn {
+  margin-top: 12px;
+  width: auto;
+  min-width: 200px;
+}
+
+/* =============================================================================
+   Game Status -- Contextual instruction text shown during gameplay.
+   Centred text in muted colour (e.g. "Select 1 card to play").
+   ============================================================================= */
+.game-status {
+  font-size: 1.1rem;
+  color: var(--text-secondary);
+  text-align: center;
+  padding: 16px;
+  font-weight: 500;
+}
+
+/* =============================================================================
+   Submissions Area -- Displayed during the reveal phase when the Card Czar
+   is choosing the winning submission.
+
+   Submission groups are arranged in a flex-wrap row centred horizontally.
+   Each group contains one or more white cards from a single player's
+   submission (anonymous until the winner is revealed).
+
+   Hover and selected states use accent-coloured borders and tinted backgrounds
+   to indicate the Card Czar's current selection.
+   ============================================================================= */
+.submissions-area {
+  width: 100%;
+  text-align: center;
+}
+
+.submissions-area h3 {
+  color: var(--yellow);
+  margin-bottom: 16px;
+  font-size: 1.1rem;
+}
+
+/* Flex-wrap layout for submission groups, centred */
+.submissions-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  justify-content: center;
+}
+
+/* Individual submission group: column of white cards with a transparent border.
+   The border becomes accent-coloured on hover/selection. */
+.submission-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  cursor: pointer;
+  padding: 8px;
+  border-radius: var(--radius);
+  border: 2px solid transparent;
+  transition: border-color 0.2s, background 0.2s;
+}
+
+/* Hover state: subtle accent border and very light tinted background */
+.submission-group:hover {
+  border-color: var(--accent);
+  background: rgba(233, 69, 96, 0.05);
+}
+
+/* Selected state (Card Czar has clicked this group): stronger tint */
+.submission-group.selected {
+  border-color: var(--accent);
+  background: rgba(233, 69, 96, 0.1);
+}
+
+/* Cards within submission groups are slightly smaller for compact display */
+.submission-group .card {
+  min-height: 140px;
+  min-width: 140px;
+  max-width: 150px;
+}
+
+.submission-group .card .card-text {
+  font-size: 0.85rem;
+}
+
+/* =============================================================================
+   Round Result -- Shown after the Card Czar picks a winner.
+   Green-tinted container displaying the winner's name, winning white card(s),
+   and a summary of all submissions with player attribution.
+   ============================================================================= */
+.round-result {
+  text-align: center;
+  padding: 20px;
+  background: rgba(46, 204, 113, 0.08);
+  border: 1px solid rgba(46, 204, 113, 0.2);
+  border-radius: var(--radius);
+  max-width: 600px;
+  width: 100%;
+}
+
+/* Winner heading in green */
+.round-result h3 {
+  color: var(--green);
+  font-size: 1.2rem;
+  margin-bottom: 12px;
+}
+
+/* Winning white cards displayed in a flex row */
+.round-result .winning-cards {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+/* All submissions summary: muted text listing each player's cards */
+.round-result .all-submissions-reveal {
+  margin-top: 12px;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.round-result .submission-reveal {
+  margin: 4px 0;
+}
+
+/* The winning player's name is highlighted in green and bold */
+.round-result .winner-name { color: var(--green); font-weight: 700; }
+
+/* =============================================================================
+   Game Over view -- Final scoreboard and action buttons.
+   Centred panel with generous vertical margin.
+   ============================================================================= */
+.gameover-panel {
+  text-align: center;
+  max-width: 500px;
+  margin: 60px auto;
+}
+
+.gameover-panel h1 {
+  font-size: 2rem;
+  margin-bottom: 24px;
+  color: var(--accent);
+}
+
+.final-scoreboard {
+  margin-bottom: 24px;
+}
+
+/* Score rows: flex layout with rank, name, and score */
+.final-scoreboard .score-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px;
+  background: var(--bg-primary);
+  border-radius: var(--radius-sm);
+  margin-bottom: 6px;
+  font-weight: 500;
+}
+
+/* First-place row receives special accent styling with a border */
+.final-scoreboard .score-row:first-child {
+  background: rgba(233, 69, 96, 0.15);
+  border: 1px solid var(--accent);
+  font-size: 1.1rem;
+}
+
+.final-scoreboard .score-row .rank { width: 30px; color: var(--text-muted); }
+.final-scoreboard .score-row .name { flex: 1; text-align: left; }
+.final-scoreboard .score-row .score { font-weight: 700; color: var(--accent); }
+
+/* Action buttons (Play Again / New Game) in a centred flex row */
+.gameover-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+}
+
+/* =============================================================================
+   Round History sidebar -- Slide-in panel from the right edge.
+
+   The toggle button (hamburger icon) is fixed to the top-right corner.
+   The panel itself is positioned off-screen via `transform: translateX(100%)`
+   and slides into view with a 0.3s ease transition when the `.visible` class
+   is applied by game.js.
+   ============================================================================= */
+
+/* Toggle button: fixed-position hamburger icon in the top-right */
+.history-toggle {
+  position: fixed;
+  top: 60px;
+  right: 12px;
+  width: 36px;
+  height: 36px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 1.2rem;
+  z-index: 100;
+}
+
+/* History panel: full-height fixed sidebar that slides in from the right.
+   Default state is off-screen (translateX(100%)). */
+.history-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: 320px;
+  height: 100vh;
+  background: var(--bg-secondary);
+  border-left: 1px solid var(--border);
+  padding: 16px;
+  overflow-y: auto;
+  z-index: 99;
+  transform: translateX(100%);
+  transition: transform 0.3s ease;
+}
+
+/* Visible state: panel slides into view */
+.history-panel.visible {
+  transform: translateX(0);
+}
+
+.history-panel h3 {
+  margin-bottom: 12px;
+  color: var(--text-secondary);
+}
+
+/* Individual history entry: shows round number, black card text, and winner */
+.history-item {
+  background: var(--bg-primary);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  margin-bottom: 10px;
+}
+
+/* Round number label in small muted text */
+.history-item .history-round {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+/* Black card prompt text in bold */
+.history-item .history-black {
+  font-weight: 700;
+  margin-bottom: 6px;
+  font-size: 0.9rem;
+}
+
+/* Winner name and white card text in green */
+.history-item .history-winner {
+  color: var(--green);
+  font-size: 0.85rem;
+}
+
+/* =============================================================================
+   Toast Notifications -- Temporary messages shown at the bottom-right.
+
+   Toasts slide in from the right (toastIn animation), remain visible for
+   ~2.7 seconds, then fade out (toastOut animation). The left border colour
+   indicates the message type (default accent red, green for success, yellow
+   for warning). Toast elements are auto-removed from the DOM by JS after 3s.
+   ============================================================================= */
+
+/* Container: fixed to bottom-right, stacks toasts vertically */
+.toast-container {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Individual toast notification with left accent border */
+.toast {
+  padding: 12px 20px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  border-radius: var(--radius-sm);
+  border-left: 4px solid var(--accent);
+  box-shadow: 0 4px 12px var(--shadow);
+  /* Slide in over 0.3s, then fade out starting at 2.7s */
+  animation: toastIn 0.3s ease, toastOut 0.3s ease 2.7s forwards;
+  font-size: 0.9rem;
+  max-width: 320px;
+}
+
+/* Success toast: green left border */
+.toast.success { border-left-color: var(--green); }
+/* Warning toast: yellow left border */
+.toast.warning { border-left-color: var(--yellow); }
+
+/* Slide-in animation: toast enters from the right */
+@keyframes toastIn {
+  from { opacity: 0; transform: translateX(40px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+/* Fade-out animation: toast disappears after the delay */
+@keyframes toastOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* =============================================================================
+   Utility classes
+   ============================================================================= */
+
+/* Force-hide an element (used by JS to toggle view visibility) */
+.hidden { display: none !important; }
+
+/* Base display for view containers (lobby, game, gameover) */
+.view { display: block; }
+
+/* =============================================================================
+   Mobile Responsive -- Tablet/mobile breakpoint (768px).
+
+   Restructures the game layout from a two-column grid (sidebar + main)
+   to a single-column stack. The scoreboard sidebar becomes a horizontal
+   scrollable strip with players displayed in a row. Card sizes are reduced
+   to fit smaller screens.
+   ============================================================================= */
+@media (max-width: 768px) {
+  /* Collapse to single-column layout with four rows:
+     top bar, scoreboard strip, main area, hand area */
+  .game-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto 1fr auto;
+  }
+
+  /* Scoreboard becomes a horizontal strip instead of a vertical sidebar */
+  .scoreboard {
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    padding: 8px 12px;
+    overflow-x: auto;
+  }
+
+  .scoreboard h3 { margin-bottom: 0; white-space: nowrap; }
+
+  /* Player list items arranged horizontally */
+  .scoreboard ul {
+    display: flex;
+    gap: 6px;
+  }
+
+  .scoreboard li {
+    margin-bottom: 0;
+    white-space: nowrap;
+  }
+
+  /* Reduced padding in the main game area */
+  .game-main { padding: 16px; }
+
+  /* Smaller card dimensions for mobile viewports */
+  .card {
+    min-width: 140px;
+    min-height: 150px;
+    padding: 14px;
+  }
+
+  .black-card {
+    min-width: 200px;
+    max-width: 280px;
+    min-height: 180px;
+  }
+
+  .player-hand .card {
+    min-width: 130px;
+    min-height: 140px;
+  }
+
+  /* Tighter gaps between submission groups */
+  .submissions-list { gap: 10px; }
+
+  .submission-group .card {
+    min-width: 120px;
+    min-height: 120px;
+  }
+
+  /* Narrower history panel on tablets */
+  .history-panel { width: 260px; }
+}
+
+/* =============================================================================
+   Extra-small screens (480px) -- Further size reductions for very small
+   mobile devices.
+   ============================================================================= */
+@media (max-width: 480px) {
+  .hero h1 { font-size: 1.5rem; }
+  .game-code-display .code { font-size: 1.5rem; padding: 6px 14px; }
+}

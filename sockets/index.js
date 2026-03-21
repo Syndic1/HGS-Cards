@@ -7,6 +7,9 @@
  *
  *   The `disconnectTimers` map is shared across modules (via the exported property) so
  *   that the lobby handler can cancel a pending timer when a player reconnects.
+ *
+ *   Error handling: Disconnect/timeout catch blocks log with `[handler_name]` prefixes
+ *   including the game code and player identity for diagnosability.
  * @requires ../services/gameService
  * @requires ./lobby
  * @requires ./game
@@ -136,14 +139,14 @@ function setupSockets(io) {
                 }
               }
             } catch (err) {
-              console.error('Czar disconnect timeout error:', err);
+              console.error(`[czar_disconnect_timeout] game=${player.game_id} czar=${player.id} (${player.name})`, err);
             }
           }, 120000); // 120 000 ms = 2-minute reconnection grace period
 
           disconnectTimers.set(player.id, timer);
         }
       } catch (err) {
-        console.error('disconnect error:', err);
+        console.error(`[disconnect] socket=${socket.id}`, err);
       }
     });
   });

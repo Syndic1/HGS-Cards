@@ -9,6 +9,11 @@
  *   - 90 seconds per round before auto-play kicks in for idle players.
  *   - 5-second pause between rounds so players can view the results.
  *
+ *   Error handling: Every catch block logs with a `[handler_name]` prefix followed by
+ *   the game code, socket ID, and any relevant IDs so that failures are diagnosable
+ *   from server logs alone. Every failure also emits an `error` event to the affected
+ *   client(s) so players see a toast rather than a silent freeze.
+ *
  *   The `startNewRound` function is exported as a property on the handler function
  *   so that the disconnect handler in `sockets/index.js` can trigger a new round
  *   after auto-resolving a Card Czar timeout.
@@ -106,7 +111,7 @@ function registerGameHandlers(io, socket) {
       // Begin the first round
       await startNewRound(io, gameCode);
     } catch (err) {
-      console.error('start_game error:', err);
+      console.error(`[start_game] game=${gameCode} socket=${socket.id}`, err);
       socket.emit('error', { message: 'Failed to start game' });
     }
   });
@@ -135,7 +140,7 @@ function registerGameHandlers(io, socket) {
       if (!player) return socket.emit('error', { message: 'Player not found' });
 
       const game = await gameService.getGame(gameCode);
-      if (!game || game.status !== 'playing') return;
+      if (!game || game.status !== 'playing') return socket.emit('error', { message: 'Game is not in progress.' });
 
       // The Card Czar judges but does not play white cards
       if (player.id === game.card_czar_player_id) {
@@ -194,7 +199,7 @@ function registerGameHandlers(io, socket) {
         await revealSubmissions(io, gameCode, game.current_round);
       }
     } catch (err) {
-      console.error('play_cards error:', err);
+      console.error(`[play_cards] game=${gameCode} socket=${socket.id} cards=${JSON.stringify(cardIds)}`, err);
       socket.emit('error', { message: 'Failed to play cards' });
     }
   });
@@ -213,10 +218,10 @@ function registerGameHandlers(io, socket) {
   socket.on('czar_pick_winner', async ({ gameCode, playerId }) => {
     try {
       const player = await gameService.getPlayerBySocketId(socket.id);
-      if (!player) return;
+      if (!player) return socket.emit('error', { message: 'Session not recognised — please refresh the page.' });
 
       const game = await gameService.getGame(gameCode);
-      if (!game || game.status !== 'playing') return;
+      if (!game || game.status !== 'playing') return socket.emit('error', { message: 'Game is not in progress.' });
 
       // Only the designated Card Czar for this round can pick the winner
       if (player.id !== game.card_czar_player_id) {
@@ -258,7 +263,7 @@ function registerGameHandlers(io, socket) {
         setTimeout(() => startNewRound(io, gameCode), 5000);
       }
     } catch (err) {
-      console.error('czar_pick_winner error:', err);
+      console.error(`[czar_pick_winner] game=${gameCode} socket=${socket.id} winnerId=${playerId}`, err);
       socket.emit('error', { message: 'Failed to pick winner' });
     }
   });
@@ -301,7 +306,8 @@ function registerGameHandlers(io, socket) {
       // Tell all clients to switch their view back to the lobby
       io.to(gameCode).emit('return_to_lobby', {});
     } catch (err) {
-      console.error('play_again error:', err);
+      console.error(`[play_again] game=${gameCode} socket=${socket.id}`, err);
+      socket.emit('error', { message: 'Failed to restart game' });
     }
   });
 }
@@ -360,7 +366,8 @@ async function startNewRound(io, gameCode) {
     }, 90000); // 90 000 ms = 90 seconds per round
 
   } catch (err) {
-    console.error('startNewRound error:', err);
+    console.error(`[startNewRound] game=${gameCode}`, err);
+    io.to(gameCode).emit('error', { message: 'Failed to start next round — please refresh the page.' });
   }
 }
 
@@ -396,10 +403,18 @@ async function handleRoundTimeout(io, gameCode) {
     const [blackCardRows] = await pool.execute('SELECT pick FROM cards WHERE id = ?', [game.current_black_card_id]);
     const pickCount = blackCardRows[0]?.pick || 1;
 
-    // Auto-play for every player who missed the deadline
+    // Auto-play for every player who missed the deadline.
+    // Each auto-play is wrapped individually: if a player submitted manually
+    // in the same instant as the timeout fired, submitCards would throw a
+    // duplicate-entry error. Catching per-player ensures the loop completes
+    // and revealSubmissions is always called.
     for (const player of nonCzarPlayers) {
       if (!submittedIds.has(player.id)) {
-        await gameService.autoPlayCards(gameCode, player.id, pickCount);
+        try {
+          await gameService.autoPlayCards(gameCode, player.id, pickCount);
+        } catch (err) {
+          console.warn(`autoPlayCards skipped for player ${player.id}:`, err.message);
+        }
       }
     }
 
@@ -409,7 +424,8 @@ async function handleRoundTimeout(io, gameCode) {
     // Proceed to the Card Czar reveal/judging phase
     await revealSubmissions(io, gameCode, game.current_round);
   } catch (err) {
-    console.error('handleRoundTimeout error:', err);
+    console.error(`[handleRoundTimeout] game=${gameCode}`, err);
+    io.to(gameCode).emit('error', { message: 'Round timer failed — please refresh the page.' });
   }
 }
 
@@ -434,7 +450,8 @@ async function revealSubmissions(io, gameCode, roundNumber) {
     // Emit the 'all_played' event so the Card Czar can begin judging
     io.to(gameCode).emit('all_played', { submissions });
   } catch (err) {
-    console.error('revealSubmissions error:', err);
+    console.error(`[revealSubmissions] game=${gameCode} round=${roundNumber}`, err);
+    io.to(gameCode).emit('error', { message: 'Failed to reveal submissions — please refresh the page.' });
   }
 }
 

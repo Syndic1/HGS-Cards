@@ -9,6 +9,10 @@
  *   they are treated as reconnecting rather than joining fresh. Their socket is rebound
  *   and any pending Card Czar disconnect timer is cancelled. If the game is in progress,
  *   a full state restore payload is sent so the client can resume seamlessly.
+ *
+ *   Error handling: All catch blocks log with a `[handler_name]` prefix including the
+ *   game code and socket ID, and emit an `error` event to the client so failures are
+ *   never silent.
  * @requires ../services/gameService
  * @requires ../db/connection
  */
@@ -149,7 +153,7 @@ module.exports = function (io, socket) {
       socket.emit('joined', { playerId, gameCode, playerName });
 
     } catch (err) {
-      console.error('join_game error:', err);
+      console.error(`[join_game] game=${gameCode} player=${playerName} socket=${socket.id}`, err);
       // MySQL duplicate-entry error means the player name is taken in this game
       if (err.code === 'ER_DUP_ENTRY') {
         socket.emit('error', { message: 'That name is already taken in this game' });
@@ -197,7 +201,8 @@ module.exports = function (io, socket) {
         settings: { maxPoints: game.max_points }
       });
     } catch (err) {
-      console.error('update_settings error:', err);
+      console.error(`[update_settings] game=${gameCode} maxPoints=${maxPoints} socket=${socket.id}`, err);
+      socket.emit('error', { message: 'Failed to update settings' });
     }
   });
 
@@ -250,7 +255,8 @@ module.exports = function (io, socket) {
         settings: { maxPoints: game.max_points }
       });
     } catch (err) {
-      console.error('toggle_deck error:', err);
+      console.error(`[toggle_deck] game=${gameCode} deck=${deckId} enabled=${enabled} socket=${socket.id}`, err);
+      socket.emit('error', { message: 'Failed to toggle deck' });
     }
   });
 };

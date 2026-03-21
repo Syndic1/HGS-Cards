@@ -14,9 +14,13 @@
  *  3. **Game-over view** -- Displays the final scoreboard when a player reaches
  *     the target score.
  *
- * Additional features include a round countdown timer, a slide-in history
- * panel for reviewing past rounds, and reconnection support for players
- * who lose their connection mid-game.
+ * Reconnection: On every Socket.IO (re)connect, the client re-emits `join_game`
+ * so the server always has a fresh socket ID. If the game is in progress the
+ * server responds with `reconnect_state` to restore the full UI.
+ *
+ * Debug logging: All socket events are logged to the browser console with a
+ * `[CaH]` prefix.  Filter the console by "CaH" to see only game traffic.
+ * Set the `DEBUG` constant to `false` to silence routine logs.
  *
  * Depends on:
  *  - Socket.IO client (`/socket.io/socket.io.js`)
@@ -31,6 +35,18 @@
 
   /** @type {Socket} The Socket.IO client instance */
   const socket = io();
+
+  /* ==================================================================
+   * Client-side debug logging
+   *
+   * All socket events are logged to the browser console with a [CaH]
+   * prefix for easy filtering.  Open DevTools → Console and filter by
+   * "CaH" to see only game traffic.
+   * ================================================================== */
+  const DEBUG = true; // flip to false to silence console noise
+  function log(...args) { if (DEBUG) console.log('[CaH]', ...args); }
+  function warn(...args) { console.warn('[CaH]', ...args); }
+  function error(...args) { console.error('[CaH]', ...args); }
 
   /**
    * The unique game code extracted from the URL path.
@@ -190,8 +206,40 @@
     myName = myName.trim();
   }
 
-  // Emit the join event to register this player with the game on the server
-  socket.emit('join_game', { gameCode, playerName: myName });
+  // Emit the join event on every (re)connection.
+  // Socket.IO silently reconnects with a new socket.id when the transport drops;
+  // without this handler the server would not recognise the socket and all
+  // 'play_cards' / 'czar_pick_winner' events would be silently dropped.
+  socket.on('connect', () => {
+    log('connected — socket.id:', socket.id);
+    socket.emit('join_game', { gameCode, playerName: myName });
+  });
+
+  // Log transport-level disconnects so they are visible in the browser console
+  socket.on('disconnect', (reason) => {
+    warn('disconnected — reason:', reason);
+    showToast('Connection lost — reconnecting...', 'warning');
+  });
+
+  // Log connection errors (e.g. server down, network unreachable)
+  socket.io.on('error', (err) => {
+    error('transport error:', err);
+  });
+
+  // Log each reconnect attempt so long pauses are visible
+  socket.io.on('reconnect_attempt', (attempt) => {
+    log('reconnect attempt', attempt);
+  });
+
+  socket.io.on('reconnect', (attempt) => {
+    log('reconnected after', attempt, 'attempt(s)');
+    showToast('Reconnected!', 'success');
+  });
+
+  socket.io.on('reconnect_failed', () => {
+    error('reconnect failed — giving up');
+    showToast('Unable to reconnect to server. Please refresh the page.', 'warning');
+  });
 
   /* ==================================================================
    * Socket event handlers -- Lobby
@@ -202,6 +250,7 @@
    */
   socket.on('joined', (data) => {
     myPlayerId = data.playerId;
+    log('joined — playerId:', data.playerId, 'game:', data.gameCode);
   });
 
   /**
@@ -247,6 +296,7 @@
    * A server-side error occurred -- display it as a warning toast.
    */
   socket.on('error', (data) => {
+    warn('server error:', data.message);
     showToast(data.message, 'warning');
   });
 
@@ -283,6 +333,7 @@
    * and reset the round history.
    */
   socket.on('game_started', () => {
+    log('game_started');
     showView('game');
     roundHistory = [];
     renderHistory();
@@ -296,6 +347,7 @@
    * hand, updates the Card Czar label, and starts the countdown timer.
    */
   socket.on('new_round', (data) => {
+    log(`new_round #${data.roundNumber} — czar: ${data.czarPlayerName} (id=${data.czarPlayerId}), hand: ${data.yourHand.length} cards, black: pick ${data.blackCard?.pick || 1}`);
     showView('game');
     // Reset card selection state for the new round
     selectedCards = [];
@@ -367,6 +419,7 @@
    * see a read-only view while waiting for the Czar's decision.
    */
   socket.on('all_played', (data) => {
+    log(`all_played — ${data.submissions.length} submissions, isCzar: ${isCzar}`);
     stopTimer();
     gameStatus.textContent = '';
 
@@ -389,6 +442,7 @@
    * updates the scoreboard, and appends the round to the history panel.
    */
   socket.on('round_winner', (data) => {
+    log(`round_winner — ${data.winnerName} (id=${data.winnerPlayerId}), scores:`, data.scoreboard.map(p => `${p.name}=${p.score}`).join(', '));
     submissionsArea.classList.add('hidden');
     showRoundResult(data);
 
@@ -412,6 +466,7 @@
    * transitions to the game-over view with the final scoreboard.
    */
   socket.on('game_over', (data) => {
+    log('game_over — final scores:', data.scoreboard.map(p => `${p.name}=${p.score}`).join(', '));
     setTimeout(() => {
       showView('gameover');
       renderFinalScoreboard(data.scoreboard);
@@ -427,6 +482,7 @@
    * playing (reveal phase), and finished.
    */
   socket.on('reconnect_state', (data) => {
+    log(`reconnect_state — phase: ${data.gamePhase}, round: ${data.roundNumber}, isCzar: ${data.isCzar}, hasPlayed: ${data.hasPlayed}, hand: ${data.hand?.length} cards`);
     // Restore essential client state from the server snapshot
     myPlayerId = data.playerId;
     isCzar = data.isCzar;
@@ -531,7 +587,9 @@
     if (selectedCards.length !== pickCount) return;
 
     // Emit the played cards to the server
-    socket.emit('play_cards', { gameCode, cardIds: selectedCards.map(c => c.id) });
+    const cardIds = selectedCards.map(c => c.id);
+    log('play_cards —', cardIds);
+    socket.emit('play_cards', { gameCode, cardIds });
     submitCardsBtn.disabled = true;
     submitCardsBtn.textContent = 'Submitted!';
     gameStatus.textContent = 'Cards submitted! Waiting for others...';
@@ -796,6 +854,7 @@
           }
           // Bind the confirm action to the currently selected submission
           confirmBtn.onclick = () => {
+            log('czar_pick_winner — playerId:', submission.playerId);
             socket.emit('czar_pick_winner', { gameCode, playerId: submission.playerId });
             confirmBtn.disabled = true;
             confirmBtn.textContent = 'Chosen!';

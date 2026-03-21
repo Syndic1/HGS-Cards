@@ -304,13 +304,42 @@
    * Lobby UI interactions
    * ================================================================== */
 
-  // Copy the game code to the clipboard so the host can share it with friends
+  // Copy the game code to the clipboard so the host can share it with friends.
+  // Uses the Clipboard API where available (secure contexts), with a fallback
+  // to execCommand('copy') for non-HTTPS environments (e.g. local network).
   copyCodeBtn.addEventListener('click', () => {
-    navigator.clipboard.writeText(gameCode).then(() => {
+    function onCopySuccess() {
       copyCodeBtn.textContent = 'Copied!';
       setTimeout(() => copyCodeBtn.textContent = 'Copy', 1500);
-    });
+    }
+
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(gameCode).then(onCopySuccess).catch(() => {
+        fallbackCopy(gameCode) && onCopySuccess();
+      });
+    } else {
+      fallbackCopy(gameCode) && onCopySuccess();
+    }
   });
+
+  /**
+   * Fallback clipboard copy using a temporary textarea and execCommand.
+   * Needed when the Clipboard API is unavailable (non-HTTPS contexts).
+   * @param {string} text - The text to copy.
+   * @returns {boolean} Whether the copy succeeded.
+   */
+  function fallbackCopy(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (_) { /* ignore */ }
+    ta.remove();
+    return ok;
+  }
 
   // Delegate click on the max-points button group to update the game setting
   maxPointsGroup.addEventListener('click', (e) => {

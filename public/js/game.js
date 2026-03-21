@@ -770,6 +770,10 @@
    */
   function renderSubmissionsForCzar(submissions) {
     submissionsList.innerHTML = '';
+    // BUG - Button already exists so we need to remove it
+    const oldBtn = document.getElementById('czar-confirm-btn');
+    if (oldBtn) oldBtn.remove();
+
     document.querySelector('#submissions-area h3').textContent = 'Pick a winner!';
 
     /** @type {HTMLDivElement|null} The currently highlighted submission group */
@@ -791,9 +795,12 @@
             confirmBtn.id = 'czar-confirm-btn';
             confirmBtn.className = 'btn btn-primary btn-large';
             confirmBtn.style.marginTop = '16px';
-            confirmBtn.textContent = 'Pick Winner';
             submissionsArea.appendChild(confirmBtn);
           }
+          // Enable Button and set text
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = 'Pick Winner';
+
           // Bind the confirm action to the currently selected submission
           confirmBtn.onclick = () => {
             socket.emit('czar_pick_winner', { gameCode, playerId: submission.playerId });

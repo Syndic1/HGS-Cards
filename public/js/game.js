@@ -397,6 +397,11 @@
 
     // Start the 90-second countdown timer for this round
     startTimer(90);
+
+    // Important for Testing - attributes to test to verify round sync across clients
+    roundNumberEl.dataset.round = data.roundNumber;
+    czarLabel.dataset.round = data.roundNumber;
+    gameStatus.dataset.round = data.roundNumber;
   });
 
   /**

@@ -15,15 +15,11 @@ flowchart TD
 
     H -->|Lobby| I[Send reconnect_state<br/>with lobby info]
     H -->|Awaiting Submissions| J[Send reconnect_state<br/>with hand + hasPlayed + isCzar]
-    H -->|Reveal / Judging| K{Is player<br/>the Czar?}
-
-    K -->|Yes| L[Send reconnect_state<br/>with submissions for judging]
-    K -->|No| M[Send reconnect_state<br/>with current round info]
+    H -->|Reveal / Judging| K[Send reconnect_state<br/>with submissions for all players<br/>Czar sees judging UI]
 
     I --> N[Broadcast player_reconnected<br/>to other players]
     J --> N
-    L --> N
-    M --> N
+    K --> N
 
     E -->|No - Timer expires| O{Is player<br/>the Czar?}
 

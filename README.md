@@ -120,30 +120,30 @@ See [`docs/game-lifecycle.mmd`](docs/game-lifecycle.mmd) for the state diagram.
 
 | Event | Payload | Description |
 |---|---|---|
-| `join_game` | `{ code, nickname }` | Join a game lobby |
+| `join_game` | `{ gameCode, playerName }` | Join a game lobby (also re-emitted on reconnect) |
 | `start_game` | -- | Host starts the game (min 3 players) |
 | `play_cards` | `{ cardIds }` | Submit white cards for the round |
 | `czar_pick_winner` | `{ playerId }` | Card Czar selects the winning submission |
 | `play_again` | -- | Vote to return to lobby for another game |
-| `update_settings` | `{ maxPoints }` | Host updates game settings |
-| `toggle_deck` | `{ deckId }` | Host toggles a deck on or off |
+| `update_settings` | `{ gameCode, maxPoints }` | Host updates game settings |
+| `toggle_deck` | `{ gameCode, deckId, enabled }` | Host toggles a deck on or off |
 
 ### Server to Client
 
 | Event | Payload | Description |
 |---|---|---|
-| `joined` | `{ game, player }` | Confirmation of successful join |
+| `joined` | `{ playerId, gameCode, playerName }` | Confirmation of successful join |
 | `lobby_update` | `{ players, settings, decks }` | Lobby state broadcast |
 | `game_started` | `{ game }` | Game has begun |
 | `new_round` | `{ blackCard, czar, hand, round }` | New round details |
 | `player_played` | `{ playerId }` | A player has submitted cards |
 | `all_played` | `{ submissions }` | All submissions in (shuffled) |
-| `round_winner` | `{ winner, card, scores }` | Czar's pick result |
-| `game_over` | `{ scores, winner }` | Final game results |
+| `round_winner` | `{ winnerName, winnerPlayerId, winningCards, allSubmissions, scoreboard }` | Czar's pick result |
+| `game_over` | `{ scoreboard }` | Final game results |
 | `return_to_lobby` | `{ game }` | Returning to lobby for new game |
 | `player_joined` | `{ player }` | New player entered lobby |
-| `player_disconnected` | `{ playerId }` | Player lost connection |
-| `player_reconnected` | `{ playerId }` | Player regained connection |
+| `player_disconnected` | `{ playerName }` | Player lost connection |
+| `player_reconnected` | `{ playerName }` | Player regained connection |
 | `reconnect_state` | `{ phase, hand, ... }` | Full state restore for reconnecting player |
 | `error` | `{ message }` | Error notification |
 
@@ -176,17 +176,21 @@ All endpoints are prefixed with `/api`.
 
 See [`docs/reconnection-flow.mmd`](docs/reconnection-flow.mmd) for the flowchart.
 
+Socket.IO may silently reconnect at the transport level (e.g. due to ping timeouts), assigning the client a new `socket.id`. To handle this, the client re-emits `join_game` on every `socket.on('connect')` event, ensuring the server always has the correct socket ID for each player. This prevents stale socket IDs from causing silent handler failures.
+
 When a player disconnects:
 
 1. The server marks `is_connected = FALSE` in the `players` table.
 2. A `player_disconnected` event is broadcast to remaining players.
-3. A 120-second reconnection timer starts.
+3. If fewer than 3 players remain connected, a warning is emitted.
+4. If the disconnected player is the Card Czar, a 120-second reconnection timer starts.
 
 When a player reconnects within the window:
 
-1. The server restores `is_connected = TRUE`.
-2. A `reconnect_state` event is sent to the returning player with full game state: current phase, their hand, whether they have already played, whether they are the Czar, and (if they are the Czar during the reveal phase) the shuffled submissions.
-3. A `player_reconnected` event is broadcast to other players.
+1. The server restores `is_connected = TRUE` and rebinds the new socket ID.
+2. Any pending Card Czar disconnect timer for the player is cancelled.
+3. A `reconnect_state` event is sent to the returning player with full game state: current phase, their hand, whether they have already played, whether they are the Czar, and (during the reveal phase) the shuffled submissions.
+4. A `player_reconnected` event is broadcast to other players.
 
 If the reconnection window expires:
 
@@ -326,6 +330,38 @@ Set these in your `.env` file (see `.env.example`):
 
 ---
 
+## Error Handling & Debug Logging
+
+### Server-Side Logging
+
+All socket event handlers use structured logging with a `[handler_name]` prefix that includes the game code, socket ID, and player identity where available. Example:
+
+```
+[czar_pick_winner] game=ABC123 socket=xyz123 winnerId=42
+[disconnect] socket=xyz123
+[startNewRound] game=ABC123
+```
+
+Every `catch` block both logs the error to the server console and emits an `error` event to the relevant client(s) so failures are never silent. Room-wide errors (e.g. `startNewRound` failure) are broadcast to all players in the game.
+
+### Client-Side Debug Logging
+
+The game client includes a debug logging system gated by a `DEBUG` flag at the top of `public/js/game.js`. When enabled, all major socket events are logged to the browser console with a `[CaH]` prefix for easy filtering:
+
+```
+[CaH] connected — socket.id: abc123
+[CaH] new round: 3, czar: Player1, black card: "Why can't I sleep? _."
+[CaH] round winner: Player2
+```
+
+Socket lifecycle events (disconnect, transport errors, reconnect attempts) are also logged and surfaced to the player via toast notifications.
+
+### Error Visibility
+
+All error events from the server are displayed to the player as toast notifications. This includes session errors ("Session not recognised — please refresh the page"), game state errors ("Game is not in progress"), and infrastructure failures ("Failed to start next round — please refresh the page").
+
+---
+
 ## Known Issues & Future Work
 
 ### Known Issues
@@ -345,3 +381,4 @@ Set these in your `.env` file (see `.env.example`):
 - **Mobile-optimised UI** -- Further responsive improvements for small screens.
 - **Automated testing** -- Unit and integration tests for services and socket handlers.
 - **Configurable timers** -- Allow the host to adjust round and reconnection timeouts from the lobby.
+- **Server-side session tokens** -- Replace name-based reconnection with a session token to prevent impersonation.

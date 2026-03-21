@@ -397,6 +397,11 @@
 
     // Start the 90-second countdown timer for this round
     startTimer(90);
+
+    // Important for Testing - attributes to test to verify round sync across clients
+    roundNumberEl.dataset.round = data.roundNumber;
+    czarLabel.dataset.round = data.roundNumber;
+    gameStatus.dataset.round = data.roundNumber;
   });
 
   /**
@@ -828,6 +833,10 @@
    */
   function renderSubmissionsForCzar(submissions) {
     submissionsList.innerHTML = '';
+    // BUG - Button already exists so we need to remove it
+    const oldBtn = document.getElementById('czar-confirm-btn');
+    if (oldBtn) oldBtn.remove();
+
     document.querySelector('#submissions-area h3').textContent = 'Pick a winner!';
 
     /** @type {HTMLDivElement|null} The currently highlighted submission group */
@@ -849,9 +858,12 @@
             confirmBtn.id = 'czar-confirm-btn';
             confirmBtn.className = 'btn btn-primary btn-large';
             confirmBtn.style.marginTop = '16px';
-            confirmBtn.textContent = 'Pick Winner';
             submissionsArea.appendChild(confirmBtn);
           }
+          // Enable Button and set text
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = 'Pick Winner';
+
           // Bind the confirm action to the currently selected submission
           confirmBtn.onclick = () => {
             log('czar_pick_winner — playerId:', submission.playerId);

@@ -48,6 +48,46 @@
   function warn(...args) { console.warn('[CaH]', ...args); }
   function error(...args) { console.error('[CaH]', ...args); }
 
+  /* ==================================================================
+   * Card Czar notification sound (Web Audio API)
+   *
+   * Plays a short two-tone ascending "ding" to alert the player that
+   * they are the new Card Czar.  The AudioContext is lazily created on
+   * first call — by that point the player has already interacted with
+   * the page, satisfying browser autoplay policies.
+   * ================================================================== */
+  let audioCtx = null;
+  function playCzarSound() {
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const now = audioCtx.currentTime;
+
+      // First tone: 880 Hz (A5) for 150 ms
+      const osc1 = audioCtx.createOscillator();
+      const gain1 = audioCtx.createGain();
+      osc1.type = 'sine';
+      osc1.frequency.value = 880;
+      gain1.gain.setValueAtTime(0.3, now);
+      gain1.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+      osc1.connect(gain1).connect(audioCtx.destination);
+      osc1.start(now);
+      osc1.stop(now + 0.15);
+
+      // Second tone: 1320 Hz (E6) for 200 ms, starts after the first
+      const osc2 = audioCtx.createOscillator();
+      const gain2 = audioCtx.createGain();
+      osc2.type = 'sine';
+      osc2.frequency.value = 1320;
+      gain2.gain.setValueAtTime(0.3, now + 0.15);
+      gain2.gain.exponentialRampToValueAtTime(0.01, now + 0.35);
+      osc2.connect(gain2).connect(audioCtx.destination);
+      osc2.start(now + 0.15);
+      osc2.stop(now + 0.35);
+    } catch (e) {
+      warn('Could not play czar notification sound:', e);
+    }
+  }
+
   /**
    * The unique game code extracted from the URL path.
    * E.g. for `/game/A3F8KQ` this will be `"A3F8KQ"`.
@@ -402,6 +442,7 @@
     selectedCards = [];
     // Determine whether this client is the Card Czar
     isCzar = data.czarPlayerId === myPlayerId;
+    if (isCzar) playCzarSound();
     currentBlackCard = data.blackCard;
     // How many white cards must be played this round
     pickCount = data.blackCard.pick || 1;
@@ -545,6 +586,7 @@
     // Restore essential client state from the server snapshot
     myPlayerId = data.playerId;
     isCzar = data.isCzar;
+    if (isCzar) playCzarSound();
     currentBlackCard = data.blackCard;
     pickCount = data.blackCard ? (data.blackCard.pick || 1) : 1;
     selectedCards = [];

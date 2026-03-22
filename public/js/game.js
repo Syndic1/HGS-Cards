@@ -176,6 +176,12 @@
    * DOM element references -- Round history sidebar
    * ================================================================== */
 
+  /** @type {HTMLDivElement} Phase indicator container in the top bar */
+  const phaseIndicator = document.getElementById('phase-indicator');
+
+  /** @type {HTMLSpanElement} Text label inside the phase indicator */
+  const phaseText = document.getElementById('phase-text');
+
   /** @type {HTMLDivElement} Hamburger-style toggle button for the history panel */
   const historyToggle = document.getElementById('history-toggle');
 
@@ -240,6 +246,20 @@
     error('reconnect failed — giving up');
     showToast('Unable to reconnect to server. Please refresh the page.', 'warning');
   });
+
+  /* ==================================================================
+   * Phase indicator helper
+   * ================================================================== */
+
+  /**
+   * Update the phase indicator pill in the top bar.
+   * @param {'waiting'|'playing'|'judging'|'results'} phase
+   * @param {string} [label] - Optional custom label; defaults to the phase name.
+   */
+  function setPhase(phase, label) {
+    phaseIndicator.dataset.phase = phase;
+    phaseText.textContent = label || phase.charAt(0).toUpperCase() + phase.slice(1);
+  }
 
   /* ==================================================================
    * Socket event handlers -- Lobby
@@ -395,14 +415,14 @@
     // Append a "PICK N" indicator for multi-pick black cards
     if (data.blackCard.pick > 1) {
       const pickInfo = document.createElement('div');
-      pickInfo.style.cssText = 'margin-top:12px;font-size:0.75rem;opacity:0.7;';
+      pickInfo.className = 'pick-indicator';
       pickInfo.textContent = `PICK ${data.blackCard.pick}`;
       blackCardEl.appendChild(pickInfo);
     }
 
     // Update the Card Czar label -- highlighted in yellow if this player is the Czar
-    czarLabel.textContent = isCzar ? "You are the Card Czar!" : `Card Czar: ${data.czarPlayerName}`;
-    czarLabel.style.color = isCzar ? '#f1c40f' : '';
+    czarLabel.textContent = isCzar ? "\u{1F451} You are the Card Czar!" : `Card Czar: ${data.czarPlayerName}`;
+    czarLabel.classList.toggle('is-self', isCzar);
 
     // Hide previous round's submissions and results
     submissionsArea.classList.add('hidden');
@@ -423,6 +443,9 @@
     // Hide and re-enable the submit button for the new round
     submitCardsBtn.classList.add('hidden');
     submitCardsBtn.disabled = false;
+
+    // Update phase indicator
+    setPhase('playing');
 
     // Start the 90-second countdown timer for this round
     startTimer(90);
@@ -456,6 +479,7 @@
     log(`all_played — ${data.submissions.length} submissions, isCzar: ${isCzar}`);
     stopTimer();
     gameStatus.textContent = '';
+    setPhase('judging');
 
     if (isCzar) {
       // Card Czar can click on submission groups to pick the winner
@@ -478,6 +502,7 @@
   socket.on('round_winner', (data) => {
     log(`round_winner — ${data.winnerName} (id=${data.winnerPlayerId}), scores:`, data.scoreboard.map(p => `${p.name}=${p.score}`).join(', '));
     submissionsArea.classList.add('hidden');
+    setPhase('results');
     showRoundResult(data);
 
     // Refresh the scoreboard with updated scores
@@ -565,6 +590,7 @@
       if (data.gamePhase === 'playing:reveal_phase') {
         // Reconnected during the reveal phase -- the Card Czar is choosing a winner
         stopTimer();
+        setPhase('judging');
         if (isCzar && data.submissions) {
           renderSubmissionsForCzar(data.submissions);
           submissionsArea.classList.remove('hidden');
@@ -578,6 +604,7 @@
         }
       } else {
         // Reconnected during the submission phase
+        setPhase('playing');
         if (isCzar) {
           gameStatus.textContent = 'You are the Card Czar. Wait for others to play...';
           handLabel.textContent = 'Your Hand (Czar - not playing this round)';
@@ -627,6 +654,7 @@
     submitCardsBtn.disabled = true;
     submitCardsBtn.textContent = 'Submitted!';
     gameStatus.textContent = 'Cards submitted! Waiting for others...';
+    setPhase('waiting', 'Submitted');
 
     // Grey out the entire hand to prevent further interaction
     playerHand.querySelectorAll('.white-card').forEach(el => {
@@ -990,11 +1018,20 @@
     for (const p of sorted) {
       const li = document.createElement('li');
       if (!p.isConnected) li.classList.add('disconnected');
+      if (p.isCzar) li.classList.add('is-czar');
 
       const name = document.createElement('span');
       name.className = 'player-name';
       name.textContent = p.name;
       li.appendChild(name);
+
+      // Show Czar badge if this player is the current Card Czar
+      if (p.isCzar) {
+        const badge = document.createElement('span');
+        badge.className = 'czar-badge';
+        badge.textContent = 'CZAR';
+        li.appendChild(badge);
+      }
 
       const score = document.createElement('span');
       score.className = 'player-score';

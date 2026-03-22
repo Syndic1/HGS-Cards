@@ -98,6 +98,11 @@
           <!-- Small game code reference in the top bar -->
           <span class="game-code-small" id="game-code-small"></span>
         </div>
+        <!-- Phase indicator pill showing current game phase -->
+        <div class="phase-indicator" id="phase-indicator" data-phase="waiting">
+          <span class="phase-dot"></span>
+          <span class="phase-text" id="phase-text">Waiting</span>
+        </div>
         <!-- Timer bar: the inner fill element shrinks from 100% to 0% width
              over 90 seconds. CSS transitions animate the width change smoothly.
              Colour classes (warning, danger) are added as time runs low. -->

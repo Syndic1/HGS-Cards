@@ -35,6 +35,9 @@
   /** @type {HTMLInputElement} Text input for the player's display name */
   const playerNameInput = document.getElementById('player-name');
 
+  /** @type {HTMLInputElement} Text input for the creator's display name */
+  const createPlayerNameInput = document.getElementById('create-player-name');
+
   /** @type {HTMLButtonElement} Triggers the custom deck CSV upload */
   const uploadBtn = document.getElementById('upload-deck-btn');
 
@@ -167,14 +170,16 @@
       });
       const data = await res.json();
       if (data.code) {
-        // Prompt the creator for their player name before redirecting
-        const name = prompt('Enter your name:');
-        if (!name || !name.trim()) {
+        // Read the creator's name from the input field
+        const name = createPlayerNameInput.value.trim();
+        if (!name) {
           createGameBtn.disabled = false;
+          showToast('Enter your name', 'warning');
+          createPlayerNameInput.focus();
           return;
         }
         // Persist the player name across page navigation via sessionStorage
-        sessionStorage.setItem('playerName', name.trim());
+        sessionStorage.setItem('playerName', name);
         window.location.href = `/game/${data.code}`;
       }
     } catch (err) {

@@ -37,6 +37,10 @@
            -------------------------------------------------------- -->
       <div class="card-panel">
         <h2>Create Game</h2>
+        <div class="form-group">
+          <label for="create-player-name">Your Name</label>
+          <input type="text" id="create-player-name" placeholder="Enter your name" maxlength="20" autocomplete="off">
+        </div>
         <div class="deck-selection">
           <h3>Select Decks</h3>
           <!-- Dynamic area: main.js replaces this placeholder with
@@ -45,7 +49,7 @@
             <p class="loading">Loading decks...</p>
           </div>
         </div>
-        <button id="create-game-btn" class="btn btn-primary">Create Game</button>
+        <button id="create-game-btn" class="btn btn-primary btn-large">Create Game</button>
       </div>
 
       <!-- --------------------------------------------------------

@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(grep -E \"\\\\.\\(html|css|js|json|md\\)$\")",
+      "Bash(find . -type f \\\\\\( -name \"*.js\" -o -name \"*.css\" -o -name \"*.html\" -o -name \"*.json\" \\\\\\) ! -path \"./node_modules/*\" -exec wc -l {} +)",
+      "Bash(sort -k2)",
+      "Bash(node -c public/js/main.js)",
+      "Bash(node -c public/js/game.js)",
+      "Bash(node -c public/js/cards.js)",
+      "Bash(where node:*)"
+    ]
+  }
+}

@@ -47,6 +47,12 @@ const Cards = {
     text.textContent = card.text;
     div.appendChild(text);
 
+    // Brand footer
+    const brand = document.createElement('div');
+    brand.className = 'card-brand';
+    brand.textContent = 'Cards Against Humanity';
+    div.appendChild(brand);
+
     // Optionally render a pick-order badge (e.g. "1", "2") for multi-pick black cards
     if (options.pickBadge) {
       const badge = document.createElement('div');
@@ -86,18 +92,23 @@ const Cards = {
 
     const text = document.createElement('p');
     text.className = 'card-text';
-    // Replace each underscore with a styled blank span to visually indicate
-    // where white card answers are inserted
-    text.innerHTML = card.text.replace(/_/g, '<span style="border-bottom:2px solid #fff;padding:0 16px;margin:0 2px;">&nbsp;</span>');
+    // Replace each underscore with a styled blank span
+    text.innerHTML = card.text.replace(/_/g, '<span class="card-blank">&nbsp;</span>');
     div.appendChild(text);
 
     // Show a "PICK N" label when the black card requires multiple white cards
     if (card.pick > 1) {
       const pickInfo = document.createElement('div');
-      pickInfo.style.cssText = 'margin-top:auto;padding-top:12px;font-size:0.75rem;opacity:0.7;';
+      pickInfo.className = 'pick-indicator';
       pickInfo.textContent = `PICK ${card.pick}`;
       div.appendChild(pickInfo);
     }
+
+    // Brand footer
+    const brand = document.createElement('div');
+    brand.className = 'card-brand';
+    brand.textContent = 'Cards Against Humanity';
+    div.appendChild(brand);
 
     return div;
   },

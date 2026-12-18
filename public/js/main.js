@@ -25,22 +25,13 @@
       const decks = await (await fetch('/api/decks')).json();
       if (!Array.isArray(decks)) throw new Error(decks.error);
       picker = deckPicker($('deck-picker'), decks,
-        () => localStorage.setItem('decks', JSON.stringify(picker.checked())),
-        deleteDeck);
+        () => localStorage.setItem('decks', JSON.stringify(picker.checked())));
       // First visit: start from the two most-played decks (the list arrives most-played first).
       const saved = JSON.parse(localStorage.getItem('decks') || 'null') || decks.slice(0, 2).map(d => d.id);
       picker.set(new Set(saved));
     } catch (err) {
       $('deck-picker').textContent = 'The decks could not be loaded. Refresh to try again.';
     }
-  }
-
-  async function deleteDeck(deck) {
-    if (!confirm(`Delete the deck "${deck.name}" for everyone? This cannot be undone.`)) return;
-    const res = await fetch(`/api/decks/${deck.id}`, { method: 'DELETE' });
-    if (res.ok) toast(`Deleted "${deck.name}"`, 'success');
-    else toast((await res.json()).error, 'warning');
-    loadDecks();
   }
 
   $('join-form').addEventListener('submit', async (e) => {

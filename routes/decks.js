@@ -49,8 +49,15 @@ router.post('/upload', upload.single('file'), async (req, res) => {
   }
 });
 
-/** DELETE /api/decks/:id. The default deck stays, and so does any deck a game is holding cards from. */
+/**
+ * DELETE /api/decks/:id, from the server itself only:  curl -X DELETE http://127.0.0.1:3000/api/decks/<id>
+ * A request that came through the reverse proxy carries X-Forwarded-For, and one from any
+ * other machine is not from loopback; both are refused. The default deck stays, and so does
+ * any deck a game is holding cards from.
+ */
 router.delete('/:id', async (req, res) => {
+  const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+  if (!local || req.headers['x-forwarded-for']) return res.status(403).json({ error: 'Decks can only be deleted from the server' });
   try {
     const [decks] = await pool.execute('SELECT is_default FROM decks WHERE id = ?', [req.params.id]);
     if (!decks.length) return res.status(404).json({ error: 'That deck no longer exists' });

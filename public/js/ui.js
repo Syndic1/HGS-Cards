@@ -20,7 +20,7 @@ const UI = {
    * Returns { set(ids, editable), checked() }. When not editable it collapses to a one-line
    * summary of the chosen decks, which is what players who are not the host see.
    */
-  deckPicker(root, decks, onToggle, onDelete) {
+  deckPicker(root, decks, onToggle) {
     const { el } = UI;
     const filter = el('input', 'deck-filter');
     filter.type = 'search';
@@ -39,13 +39,6 @@ const UI = {
       });
       label.append(input, el('span', 'deck-name', deck.name),
         el('span', 'deck-count', `${deck.black_count} prompts, ${deck.white_count} answers`));
-      if (onDelete && !deck.is_default) {
-        const del = el('button', 'deck-delete', '\u00d7');
-        del.type = 'button';
-        del.title = del.ariaLabel = `Delete the deck "${deck.name}"`;
-        del.addEventListener('click', () => onDelete(deck));
-        label.append(del);
-      }
       list.append(label);
       return { deck, label, input };
     });

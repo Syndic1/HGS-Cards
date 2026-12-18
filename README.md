@@ -125,7 +125,9 @@ of every game; otherwise a game uses the decks its host ticks (at least one).
   `pick` (1 to 3, black cards only). Blanks are underscores. Bad rows are skipped and reported.
 - Bulk import: `node scripts/import-json.js <full.json> [--official-only]` loads packs from
   [json-against-humanity](https://github.com/crhallberg/json-against-humanity).
-- Uploading and deleting decks is open to anyone who can reach the site. There is no login.
+- Uploading is open to anyone who can reach the site; there is no login.
+- Deleting is only possible on the server itself: `curl -X DELETE http://127.0.0.1:3000/api/decks/<id>`
+  (ids are in `GET /api/decks`). Requests that arrive through the proxy are refused.
 
 ## Cleanup
 

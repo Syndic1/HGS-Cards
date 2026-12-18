@@ -177,8 +177,6 @@ button.card[aria-pressed="true"] { outline: 5px solid var(--marker); outline-off
 .deck:has(input:checked) { background: var(--wash); }
 .deck-name { font-weight: 600; flex: 1; min-width: 0; }
 .deck-count { color: var(--dim); font-size: .85rem; text-align: right; }
-.deck-delete { font: inherit; font-size: 1.2rem; line-height: 1; padding: 0 .3rem; border: 0; background: none; color: var(--dim); cursor: pointer; }
-.deck-delete:hover { color: var(--alarm); }
 .deck-summary { font-size: .92rem; }
 .read-only .deck-filter, .read-only .deck-list { display: none; }
 .read-only .deck-summary { font-size: 1rem; color: var(--paper); }

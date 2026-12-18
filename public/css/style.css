@@ -1,9 +1,9 @@
-/* HGS Cards. A cobalt table, true black and white cards, and one highlighter yellow that
+/* HGS Cards. A dusty blue table, true black and white cards, and one highlighter yellow that
    always means "this is the pick": the chosen card, the filled-in blank, the button that commits it. */
 
 :root {
-  --table: #2a3fd6;
-  --table-deep: #1c2b9c;
+  --table: #3d5a80;
+  --table-deep: #2b4160;
   --ink: #000;
   --paper: #fff;
   --marker: #ffe24a;
@@ -24,7 +24,7 @@ body {
   margin: 0;
   min-height: 100vh;
   min-height: 100dvh;
-  background: var(--table) radial-gradient(120% 45rem at 50% 0, #3650ea, var(--table)) no-repeat;
+  background: var(--table) radial-gradient(120% 45rem at 50% 0, #4a6a94, var(--table)) no-repeat;
   color: var(--paper);
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;

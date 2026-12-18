@@ -1,658 +1,305 @@
 /**
- * @file Game Service
- * @description Core business logic for managing Cards Against Humanity games. Covers the
- *   full game lifecycle: creation, lobby management, round progression, card submission,
- *   scoring, reconnection state restoration, and cleanup of abandoned games.
- *
- *   Key domain concepts:
- *   - **Game** — identified by a 6-character alphanumeric code; progresses through
- *     statuses: "lobby" -> "playing" -> "finished".
- *   - **Round** — each round a black card (prompt) is drawn and a Card Czar is chosen.
- *     Non-czar players submit white cards; the Card Czar picks the funniest response.
- *   - **Card Czar** — rotates each round in join-order.
- *   - **Hand** — each player holds 10 white cards, replenished at round start.
- *   - **Deck** — one or more card decks selected during lobby; the default deck is
- *     always included.
- * @requires ../db/connection
- * @requires ./cardService
+ * Game rules and storage. A game is a 6-character code that moves lobby -> playing -> finished.
+ * Each round one player is the Card Czar, a black card is drawn, everyone else plays white
+ * cards from a hand of ten, and the Czar picks the winner, who scores a point.
  */
-
 const pool = require('../db/connection');
 const cardService = require('./cardService');
 
-/**
- * Generate a random 6-character game code using an unambiguous character set.
- *
- * Characters like 0/O, 1/I are excluded to avoid confusion when players type the
- * code manually.
- *
- * @returns {string} A 6-character uppercase alphanumeric code.
- */
+const HAND_SIZE = 10;
+
+/** An error whose message is meant for the player; anything else is logged and shown as a generic failure. */
+class UserError extends Error {}
+
 function generateGameCode() {
-  // Excludes visually ambiguous characters: 0, O, I, 1
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I: they get misread
   let code = '';
-  for (let i = 0; i < 6; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
-  }
+  for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
   return code;
 }
 
-/**
- * Create a new game with the specified decks and return its unique code.
- *
- * The function generates a random game code, verifying uniqueness against the database
- * (up to 10 attempts). The default deck is always included alongside any user-selected
- * decks. All operations are wrapped in a transaction so a failure leaves no orphan rows.
- *
- * @param {Array<number>} deckIds - IDs of additional decks the host selected.
- * @returns {Promise<string>} The 6-character game code.
- * @throws {Error} If a unique code cannot be generated after 10 attempts, or if the
- *   database insert fails.
- */
 async function createGame(deckIds) {
+  const ids = new Set((Array.isArray(deckIds) ? deckIds : []).filter(Number.isInteger));
+  const [defaults] = await pool.execute('SELECT id FROM decks WHERE is_default = TRUE');
+  for (const d of defaults) ids.add(d.id);
+  if (!ids.size) throw new UserError('Choose at least one deck');
+
   let code;
-  let attempts = 0;
-  // Retry up to 10 times to find a code that is not already in use
-  while (attempts < 10) {
+  for (let attempt = 0; attempt < 10; attempt++) {
     code = generateGameCode();
-    // Check whether this code already exists in the games table
-    const [existing] = await pool.execute('SELECT id FROM games WHERE id = ?', [code]);
-    if (existing.length === 0) break;
-    attempts++;
+    const [taken] = await pool.execute('SELECT id FROM games WHERE id = ?', [code]);
+    if (!taken.length) break;
   }
-
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
-
-    // Insert the new game row with default settings (status = "lobby", round = 0)
-    await conn.execute(
-      'INSERT INTO games (id) VALUES (?)',
-      [code]
-    );
-
-    // Always include the default deck so every game has a baseline set of cards
-    const [defaultDeck] = await conn.execute('SELECT id FROM decks WHERE is_default = TRUE LIMIT 1');
-    const allDeckIds = new Set(deckIds || []);
-    if (defaultDeck.length > 0) allDeckIds.add(defaultDeck[0].id);
-
-    // Link each selected deck to the game via the game_decks junction table
-    for (const deckId of allDeckIds) {
-      await conn.execute('INSERT INTO game_decks (game_id, deck_id) VALUES (?, ?)', [code, deckId]);
-    }
-
-    await conn.commit();
+  return pool.tx(async (conn) => {
+    await conn.execute('INSERT INTO games (id) VALUES (?)', [code]);
+    for (const id of ids) await conn.execute('INSERT INTO game_decks (game_id, deck_id) VALUES (?, ?)', [code, id]);
     return code;
-  } catch (err) {
-    await conn.rollback();
-    throw err;
-  } finally {
-    conn.release();
-  }
+  });
 }
 
-/**
- * Fetch a single game record by its code.
- *
- * @param {string} gameId - The 6-character game code.
- * @returns {Promise<Object|null>} The game row, or `null` if not found.
- */
 async function getGame(gameId) {
   const [rows] = await pool.execute('SELECT * FROM games WHERE id = ?', [gameId]);
   return rows[0] || null;
 }
 
-/**
- * Get all players in a game, ordered by when they joined.
- *
- * Join-order is important because it determines Card Czar rotation.
- *
- * @param {string} gameId - The 6-character game code.
- * @returns {Promise<Array<Object>>} Array of player rows sorted by `joined_at` ascending.
- */
+/** Players in seat order (the order they joined), which is the order the Czar rotates in. */
 async function getPlayers(gameId) {
-  const [rows] = await pool.execute(
-    'SELECT * FROM players WHERE game_id = ? ORDER BY joined_at ASC',
-    [gameId]
-  );
+  const [rows] = await pool.execute('SELECT * FROM players WHERE game_id = ? ORDER BY id', [gameId]);
   return rows;
 }
 
-/**
- * Add a new player to a game.
- *
- * @param {string} gameId - The 6-character game code.
- * @param {string} playerName - The display name chosen by the player.
- * @param {string} socketId - The Socket.IO connection ID for this player.
- * @param {boolean} [isHost=false] - Whether this player is the game host. The first
- *   player to join is typically assigned host privileges.
- * @returns {Promise<number>} The auto-generated player ID.
- */
-async function addPlayer(gameId, playerName, socketId, isHost = false) {
-  const [result] = await pool.execute(
-    'INSERT INTO players (game_id, name, socket_id, is_host) VALUES (?, ?, ?, ?)',
-    [gameId, playerName, socketId, isHost]
-  );
-  return result.insertId;
-}
-
-/**
- * Look up a player by their current Socket.IO connection ID.
- *
- * This is the primary way socket event handlers identify which player is acting,
- * since the socket ID is the only reliable identifier available on each event.
- *
- * @param {string} socketId - The Socket.IO connection ID.
- * @returns {Promise<Object|null>} The player row, or `null` if no match is found.
- */
 async function getPlayerBySocketId(socketId) {
   const [rows] = await pool.execute('SELECT * FROM players WHERE socket_id = ?', [socketId]);
   return rows[0] || null;
 }
 
-/**
- * Look up a player by their database ID.
- *
- * @param {number} playerId - The player's database ID.
- * @returns {Promise<Object|null>} The player row, or `null` if not found.
- */
 async function getPlayerById(playerId) {
   const [rows] = await pool.execute('SELECT * FROM players WHERE id = ?', [playerId]);
   return rows[0] || null;
 }
 
-/**
- * Update a player's socket ID and mark them as connected.
- *
- * Called when a player reconnects after a temporary disconnection, binding
- * their new socket to the existing player record.
- *
- * @param {number} playerId - The player's database ID.
- * @param {string} socketId - The new Socket.IO connection ID.
- * @returns {Promise<void>}
- */
-async function updatePlayerSocket(playerId, socketId) {
-  await pool.execute('UPDATE players SET socket_id = ?, is_connected = TRUE WHERE id = ?', [socketId, playerId]);
+async function getPlayerByName(gameId, name) {
+  const [rows] = await pool.execute('SELECT * FROM players WHERE game_id = ? AND name = ?', [gameId, name]);
+  return rows[0] || null;
 }
 
-/**
- * Mark a player as disconnected by their socket ID.
- *
- * The player record is preserved (not deleted) so they can reconnect and
- * resume play within the reconnection grace period.
- *
- * @param {string} socketId - The Socket.IO connection ID of the disconnected player.
- * @returns {Promise<void>}
- */
-async function disconnectPlayer(socketId) {
-  await pool.execute('UPDATE players SET is_connected = FALSE WHERE socket_id = ?', [socketId]);
+/** Add a player; the first one in is the host. Anyone joining mid-game is dealt in straight away. */
+async function addPlayer(game, name, socketId) {
+  return pool.tx(async (conn) => {
+    const [[{ n }]] = await conn.execute('SELECT COUNT(*) AS n FROM players WHERE game_id = ?', [game.id]);
+    const [result] = await conn.execute(
+      'INSERT INTO players (game_id, name, socket_id, is_host) VALUES (?, ?, ?, ?)',
+      [game.id, name, socketId, n === 0]);
+    if (game.status === 'playing') await cardService.fillPlayerHand(result.insertId, game.id, HAND_SIZE, conn);
+    return result.insertId;
+  });
 }
 
-/**
- * Retrieve all decks associated with a game.
- *
- * @param {string} gameId - The 6-character game code.
- * @returns {Promise<Array<Object>>} Array of deck rows linked to this game.
- */
-async function getGameDecks(gameId) {
-  // Join through the game_decks junction table to get full deck details
-  const [rows] = await pool.execute(`
-    SELECT d.* FROM decks d
-    JOIN game_decks gd ON gd.deck_id = d.id
-    WHERE gd.game_id = ?
-  `, [gameId]);
-  return rows;
+const updatePlayerSocket = (playerId, socketId) =>
+  pool.execute('UPDATE players SET socket_id = ?, is_connected = TRUE WHERE id = ?', [socketId, playerId]);
+
+const disconnectPlayer = (socketId) =>
+  pool.execute('UPDATE players SET is_connected = FALSE WHERE socket_id = ?', [socketId]);
+
+/** After a restart no socket survives, whatever the table says. */
+const disconnectEveryone = () => pool.execute('UPDATE players SET is_connected = FALSE');
+
+/** If the host is offline, hand the role to the next connected player. True if it moved. */
+async function reassignHost(gameId) {
+  const players = await getPlayers(gameId);
+  const host = players.find(p => p.is_host);
+  const next = players.find(p => p.is_connected);
+  if (!next || (host && host.is_connected)) return false;
+  await pool.execute('UPDATE players SET is_host = (id = ?) WHERE game_id = ?', [next.id, gameId]);
+  return true;
 }
 
-/**
- * Get only connected (online) players for a game, sorted by join order.
- *
- * Used to check minimum player thresholds and to determine which players
- * are expected to submit cards in the current round.
- *
- * @param {string} gameId - The 6-character game code.
- * @returns {Promise<Array<Object>>} Connected player rows.
- */
-async function getConnectedPlayers(gameId) {
-  const [rows] = await pool.execute(
-    'SELECT * FROM players WHERE game_id = ? AND is_connected = TRUE ORDER BY joined_at ASC',
-    [gameId]
-  );
-  return rows;
+async function setMaxPoints(gameId, maxPoints) {
+  await pool.execute('UPDATE games SET max_points = ? WHERE id = ?', [maxPoints, gameId]);
 }
 
-/**
- * Start a new round in the game.
- *
- * This function orchestrates all round-start operations within a single transaction:
- *   1. Increments the round counter and sets the game status to "playing".
- *   2. Rotates the Card Czar role based on join order (round number modulo player count).
- *   3. Draws a black card for the round.
- *   4. Tops up every player's hand to 10 white cards.
- *
- * @param {string} gameId - The 6-character game code.
- * @returns {Promise<{roundNumber: number, blackCard: Object, czar: Object, players: Array<Object>}|null>}
- *   The round data needed by the socket layer to emit `new_round`, or `null` if no black
- *   cards are available (all decks exhausted even after reshuffle).
- * @throws {Error} On database errors.
- */
-async function startRound(gameId) {
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
-
-    // Advance the round counter and ensure the game status is "playing"
-    await conn.execute('UPDATE games SET current_round = current_round + 1, status = "playing" WHERE id = ?', [gameId]);
-    const [gameRows] = await conn.execute('SELECT * FROM games WHERE id = ?', [gameId]);
-    const game = gameRows[0];
-
-    // Fetch all players in join order — this ordering is critical for deterministic
-    // Card Czar rotation
-    const [players] = await conn.execute(
-      'SELECT * FROM players WHERE game_id = ? ORDER BY joined_at ASC',
-      [gameId]
-    );
-
-    // Rotate the Card Czar: use modulo arithmetic so the role cycles through
-    // all players in the order they joined
-    const czarIndex = (game.current_round - 1) % players.length;
-    const czar = players[czarIndex];
-
-    // Persist the Card Czar assignment on the game record
-    await conn.execute('UPDATE games SET card_czar_player_id = ? WHERE id = ?', [czar.id, gameId]);
-
-    // Draw the black card (prompt) for this round
-    const blackCard = await cardService.drawBlackCard(gameId, conn);
-    if (!blackCard) {
-      // No black cards available — cannot start a round
-      await conn.rollback();
-      return null;
-    }
-
-    // Store the current black card on the game record for reconnection state
-    await conn.execute('UPDATE games SET current_black_card_id = ? WHERE id = ?', [blackCard.id, gameId]);
-
-    // Refill each player's hand to 10 white cards (the standard hand size)
-    for (const player of players) {
-      await cardService.fillPlayerHand(player.id, gameId, 10, conn);
-    }
-
-    await conn.commit();
-
-    return {
-      roundNumber: game.current_round,
-      blackCard,
-      czar,
-      players
-    };
-  } catch (err) {
-    await conn.rollback();
-    throw err;
-  } finally {
-    conn.release();
+async function toggleDeck(gameId, deckId, enabled) {
+  const [decks] = await pool.execute('SELECT is_default FROM decks WHERE id = ?', [deckId]);
+  if (!decks.length) throw new UserError('That deck no longer exists');
+  if (enabled) {
+    await pool.execute('INSERT IGNORE INTO game_decks (game_id, deck_id) VALUES (?, ?)', [gameId, deckId]);
+  } else {
+    if (decks[0].is_default) throw new UserError('The default deck is always included');
+    await pool.execute('DELETE FROM game_decks WHERE game_id = ? AND deck_id = ?', [gameId, deckId]);
   }
 }
 
+async function getGameDeckIds(gameId) {
+  const [rows] = await pool.execute('SELECT deck_id FROM game_decks WHERE game_id = ?', [gameId]);
+  return rows.map(r => r.deck_id);
+}
+
+const incrementDeckPlayCounts = (gameId) => pool.execute(
+  'UPDATE decks SET times_played = times_played + 1 WHERE id IN (SELECT deck_id FROM game_decks WHERE game_id = ?)',
+  [gameId]);
+
 /**
- * Record a player's white card submission for the current round.
- *
- * Each submitted card is inserted into `round_submissions` with a `play_order`
- * indicating the sequence in which the player arranged their cards (important for
- * multi-pick black cards). After recording, the cards are removed from the player's
- * hand and placed on the discard pile.
- *
- * @param {string} gameId - The 6-character game code.
- * @param {number} playerId - The submitting player's database ID.
- * @param {Array<number>} cardIds - Ordered array of white card IDs being played.
- * @returns {Promise<void>}
- * @throws {Error} On database errors (transaction is rolled back).
+ * Begin the next round: pass the Czar to the next connected player in seat order, draw a
+ * black card and top every hand up to ten. On a Pick 3 everyone but the Czar draws two
+ * extra first, as the printed rules say. Returns the round number, or null if it cannot
+ * start (nobody connected, or the game's decks have no black cards).
  */
-async function submitCards(gameId, playerId, cardIds) {
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
+async function startRound(gameId) {
+  return pool.tx(async (conn) => {
+    const [[game]] = await conn.execute('SELECT * FROM games WHERE id = ?', [gameId]);
+    const [players] = await conn.execute('SELECT * FROM players WHERE game_id = ? ORDER BY id', [gameId]);
+    const seats = players.filter(p => p.is_connected);
+    if (!game || !seats.length) return null;
+    const czar = seats.find(p => p.id > (game.card_czar_player_id || 0)) || seats[0];
 
-    // Look up the current round number from the game record
-    const [gameRows] = await conn.execute('SELECT current_round FROM games WHERE id = ?', [gameId]);
-    const roundNumber = gameRows[0].current_round;
+    const blackCard = await cardService.drawBlackCard(gameId, conn);
+    if (!blackCard) return null;
 
-    // Insert each card as a separate submission row, preserving play order
-    // (play_order is 1-indexed for human readability)
+    await conn.execute(
+      `UPDATE games SET status = 'playing', current_round = current_round + 1,
+         card_czar_player_id = ?, current_black_card_id = ? WHERE id = ?`,
+      [czar.id, blackCard.id, gameId]);
+    for (const p of players) {
+      const extra = blackCard.pick === 3 && p.id !== czar.id ? 2 : 0;
+      await cardService.fillPlayerHand(p.id, gameId, HAND_SIZE + extra, conn);
+    }
+    return game.current_round + 1;
+  });
+}
+
+/** Play white cards for the current round, in the order given. Everything is checked here. */
+async function submitCards(game, playerId, cardIds) {
+  return pool.tx(async (conn) => {
+    const [[black]] = await conn.execute('SELECT pick FROM cards WHERE id = ?', [game.current_black_card_id]);
+    const pick = (black && black.pick) || 1;
+    if (!Array.isArray(cardIds) || cardIds.length !== pick || new Set(cardIds).size !== pick) {
+      throw new UserError(`Play exactly ${pick} card${pick > 1 ? 's' : ''}`);
+    }
+    const [played] = await conn.execute(
+      'SELECT id FROM round_submissions WHERE game_id = ? AND round_number = ? AND player_id = ? LIMIT 1',
+      [game.id, game.current_round, playerId]);
+    if (played.length) throw new UserError('You have already played this round');
+
+    const [hand] = await conn.execute('SELECT card_id FROM player_hand WHERE player_id = ?', [playerId]);
+    const held = new Set(hand.map(h => h.card_id));
+    if (!cardIds.every(id => held.has(id))) throw new UserError('That card is not in your hand');
+
     for (let i = 0; i < cardIds.length; i++) {
       await conn.execute(
         'INSERT INTO round_submissions (game_id, round_number, player_id, card_id, play_order) VALUES (?, ?, ?, ?, ?)',
-        [gameId, roundNumber, playerId, cardIds[i], i + 1]
-      );
+        [game.id, game.current_round, playerId, cardIds[i], i + 1]);
+      await conn.execute('DELETE FROM player_hand WHERE player_id = ? AND card_id = ?', [playerId, cardIds[i]]);
+      await conn.execute('INSERT IGNORE INTO discard_pile (game_id, card_id) VALUES (?, ?)', [game.id, cardIds[i]]);
     }
-
-    // Move the played cards from the player's hand to the discard pile
-    await cardService.playCards(playerId, gameId, cardIds, conn);
-
-    await conn.commit();
-  } catch (err) {
-    await conn.rollback();
-    throw err;
-  } finally {
-    conn.release();
-  }
+  });
 }
 
-/**
- * Retrieve all player submissions for a given round, grouped by player.
- *
- * The results are grouped so that each entry contains the player's identity and an
- * ordered array of their submitted white cards. This structure is consumed by the
- * reveal/judging UI.
- *
- * @param {string} gameId - The 6-character game code.
- * @param {number} roundNumber - The round number to fetch submissions for.
- * @returns {Promise<Array<{playerId: number, playerName: string, cards: Array<{id: number, text: string}>}>>}
- *   Submissions grouped by player.
- */
+/** The round's plays as [{ playerId, playerName, cards: [{ id, text }] }], cards in play order. */
 async function getRoundSubmissions(gameId, roundNumber) {
-  // Fetch all submissions for this round, joining card text and player name,
-  // ordered by player then play_order to maintain card sequence
-  const [rows] = await pool.execute(`
-    SELECT rs.player_id, rs.card_id, rs.play_order, c.text as card_text, p.name as player_name
-    FROM round_submissions rs
-    JOIN cards c ON c.id = rs.card_id
-    JOIN players p ON p.id = rs.player_id
-    WHERE rs.game_id = ? AND rs.round_number = ?
-    ORDER BY rs.player_id, rs.play_order
-  `, [gameId, roundNumber]);
-
-  // Group the flat result rows by player_id into a structured format
-  const grouped = {};
+  const [rows] = await pool.execute(
+    `SELECT rs.player_id, rs.card_id, c.text, p.name
+     FROM round_submissions rs
+     JOIN cards c ON c.id = rs.card_id
+     JOIN players p ON p.id = rs.player_id
+     WHERE rs.game_id = ? AND rs.round_number = ?
+     ORDER BY rs.player_id, rs.play_order`, [gameId, roundNumber]);
+  const byPlayer = new Map();
   for (const row of rows) {
-    if (!grouped[row.player_id]) {
-      grouped[row.player_id] = {
-        playerId: row.player_id,
-        playerName: row.player_name,
-        cards: []
-      };
-    }
-    grouped[row.player_id].cards.push({ id: row.card_id, text: row.card_text });
+    if (!byPlayer.has(row.player_id)) byPlayer.set(row.player_id, { playerId: row.player_id, playerName: row.name, cards: [] });
+    byPlayer.get(row.player_id).cards.push({ id: row.card_id, text: row.text });
   }
-
-  return Object.values(grouped);
+  return [...byPlayer.values()];
 }
 
-/**
- * Award a point to the round winner and check whether the game has been won.
- *
- * The game ends when a player's score reaches or exceeds the configured `max_points`
- * threshold. If so, the game status is updated to "finished".
- *
- * @param {string} gameId - The 6-character game code.
- * @param {number} playerId - The winning player's database ID.
- * @returns {Promise<{gameOver: boolean, winner: Object}>} An object indicating whether
- *   the game is over and containing the updated winner player record.
- */
+/** How the play phase stands: connected players still to play, and plays made so far. */
+async function roundProgress(game) {
+  const [players, subs] = await Promise.all([getPlayers(game.id), getRoundSubmissions(game.id, game.current_round)]);
+  const played = new Set(subs.map(s => s.playerId));
+  const waiting = players.filter(p => p.is_connected && p.id !== game.card_czar_player_id && !played.has(p.id)).length;
+  return { waiting, submitted: subs.length };
+}
+
+/** Give the round's winner a point; the game finishes when they reach the target. */
 async function awardPoint(gameId, playerId) {
-  // Increment the winner's score by 1
-  await pool.execute('UPDATE players SET score = score + 1 WHERE id = ?', [playerId]);
-
-  // Re-fetch the player to get the updated score
-  const [playerRows] = await pool.execute('SELECT * FROM players WHERE id = ?', [playerId]);
-  // Fetch the game's win condition threshold
-  const [gameRows] = await pool.execute('SELECT max_points FROM games WHERE id = ?', [gameId]);
-
-  const player = playerRows[0];
-  const maxPoints = gameRows[0].max_points;
-
-  // Check if this player has reached the score needed to win
-  if (player.score >= maxPoints) {
-    await pool.execute('UPDATE games SET status = "finished" WHERE id = ?', [gameId]);
-    return { gameOver: true, winner: player };
-  }
-
-  return { gameOver: false, winner: player };
+  await pool.execute('UPDATE players SET score = score + 1 WHERE id = ? AND game_id = ?', [playerId, gameId]);
+  const [[row]] = await pool.execute(
+    'SELECT p.score >= g.max_points AS won FROM players p JOIN games g ON g.id = p.game_id WHERE p.id = ?', [playerId]);
+  const gameOver = !!(row && row.won);
+  if (gameOver) await pool.execute("UPDATE games SET status = 'finished' WHERE id = ?", [gameId]);
+  return gameOver;
 }
 
-/**
- * Reset a game back to the lobby state for a "play again" scenario.
- *
- * All round-specific data (hands, submissions, discards) is cleared and player
- * scores are zeroed. The game returns to "lobby" status so the host can adjust
- * settings and start fresh.
- *
- * @param {string} gameId - The 6-character game code.
- * @returns {Promise<void>}
- * @throws {Error} On database errors (transaction is rolled back).
- */
+/** Back to the lobby with the same players: scores, hands, plays and discards cleared. */
 async function resetGame(gameId) {
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
-
-    // Reset game metadata to initial lobby state
-    await conn.execute('UPDATE games SET status = "lobby", current_round = 0, current_black_card_id = NULL, card_czar_player_id = NULL WHERE id = ?', [gameId]);
-    // Zero all player scores
+  await pool.tx(async (conn) => {
+    await conn.execute(
+      "UPDATE games SET status = 'lobby', current_round = 0, current_black_card_id = NULL, card_czar_player_id = NULL WHERE id = ?",
+      [gameId]);
     await conn.execute('UPDATE players SET score = 0 WHERE game_id = ?', [gameId]);
-    // Remove all cards from player hands
     await conn.execute('DELETE FROM player_hand WHERE player_id IN (SELECT id FROM players WHERE game_id = ?)', [gameId]);
-    // Clear all round submission records
     await conn.execute('DELETE FROM round_submissions WHERE game_id = ?', [gameId]);
-    // Clear the discard pile so all cards are available for the next game
     await conn.execute('DELETE FROM discard_pile WHERE game_id = ?', [gameId]);
-
-    await conn.commit();
-  } catch (err) {
-    await conn.rollback();
-    throw err;
-  } finally {
-    conn.release();
-  }
+  });
 }
 
 /**
- * Automatically play cards on behalf of a player who did not submit in time.
- *
- * Selects the first N cards from the player's current hand (where N equals the
- * black card's pick count) and submits them. This prevents the round from stalling
- * when a player is AFK or has disconnected.
- *
- * @param {string} gameId - The 6-character game code.
- * @param {number} playerId - The player who timed out.
- * @param {number} pickCount - Number of white cards required by the current black card.
- * @returns {Promise<Array<number>>} The IDs of the auto-played cards, or an empty array
- *   if the player's hand was empty.
+ * Everything the clients are shown, minus the per-player parts (see stateFor). `live` is the
+ * socket layer's in-memory round state ({ phase, deadline, winnerId }); the rest is the database.
+ * While the Czar is judging, plays go out without names, ordered by card id so that the order
+ * says nothing about who played what and is the same on every screen.
  */
-async function autoPlayCards(gameId, playerId, pickCount) {
-  const hand = await cardService.getPlayerHand(playerId);
-  if (hand.length === 0) return [];
-
-  // Take the first `pickCount` cards from the hand — no strategic choice is made
-  const cardIds = hand.slice(0, pickCount).map(c => c.id);
-  await submitCards(gameId, playerId, cardIds);
-  return cardIds;
-}
-
-/**
- * Build the full reconnection state payload for a player who has rejoined.
- *
- * This function reconstructs all information the client needs to seamlessly
- * resume an in-progress or finished game: the current black card, the player's
- * hand, whether they have already submitted this round, the current Card Czar,
- * and (if the player is the Card Czar during the reveal phase) the shuffled
- * submissions awaiting judgement.
- *
- * @param {string} gameCode - The 6-character game code.
- * @param {number} playerId - The reconnecting player's database ID.
- * @returns {Promise<Object|null>} The reconnection state payload, or `null` if the
- *   game no longer exists.
- */
-async function reconnectPlayer(gameCode, playerId) {
-  const game = await getGame(gameCode);
+async function getState(gameId, live) {
+  const game = await getGame(gameId);
   if (!game) return null;
-
-  const players = await getPlayers(gameCode);
-  const playerList = players.map(p => ({
-    id: p.id, name: p.name, score: p.score,
-    isHost: !!p.is_host, isConnected: !!p.is_connected
-  }));
-
-  const hand = await cardService.getPlayerHand(playerId);
-  const isCzar = game.card_czar_player_id === playerId;
-
-  // Fetch the current black card details if a round is active
-  let blackCard = null;
-  if (game.current_black_card_id) {
-    const [rows] = await pool.execute('SELECT id, text, pick FROM cards WHERE id = ?', [game.current_black_card_id]);
-    blackCard = rows[0] || null;
-  }
-
-  const czar = game.card_czar_player_id ? await getPlayerById(game.card_czar_player_id) : null;
-
-  // Determine whether the reconnecting player has already submitted white cards this round
-  let hasPlayed = false;
-  if (game.status === 'playing' && game.current_round > 0) {
-    const [subs] = await pool.execute(
-      'SELECT id FROM round_submissions WHERE game_id = ? AND round_number = ? AND player_id = ?',
-      [gameCode, game.current_round, playerId]
-    );
-    hasPlayed = subs.length > 0;
-  }
-
-  // Determine the fine-grained game phase: during "playing" status, the round
-  // can be in either the play phase (players are still submitting) or the reveal
-  // phase (all have submitted and the Card Czar is judging)
-  let gamePhase = game.status;
-  if (game.status === 'playing' && game.current_round > 0) {
-    // Check whether all connected non-czar players have submitted
-    const nonCzarPlayers = players.filter(p => p.id !== game.card_czar_player_id && p.is_connected);
-    const [allSubs] = await pool.execute(
-      'SELECT DISTINCT player_id FROM round_submissions WHERE game_id = ? AND round_number = ?',
-      [gameCode, game.current_round]
-    );
-    const submittedIds = new Set(allSubs.map(s => s.player_id));
-    const allSubmitted = nonCzarPlayers.every(p => submittedIds.has(p.id));
-    gamePhase = allSubmitted ? 'playing:reveal_phase' : 'playing:play_phase';
-  }
-
-  // If any player reconnects during the reveal phase, they need the submissions.
-  // The Card Czar needs them to judge; other players need them to see what was played
-  // (matching what they saw via the `all_played` event before disconnecting).
-  // Submissions are shuffled so the Card Czar cannot identify players by order.
-  let submissions = null;
-  if (gamePhase === 'playing:reveal_phase') {
-    submissions = await getRoundSubmissions(gameCode, game.current_round);
-    // Fisher-Yates shuffle for unbiased randomisation
-    for (let i = submissions.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [submissions[i], submissions[j]] = [submissions[j], submissions[i]];
+  const [players, deckIds] = await Promise.all([getPlayers(gameId), getGameDeckIds(gameId)]);
+  const state = {
+    code: game.id,
+    status: game.status,
+    round: game.current_round,
+    maxPoints: game.max_points,
+    deckIds,
+    players: players.map(p => ({
+      id: p.id, name: p.name, score: p.score,
+      isHost: !!p.is_host, isConnected: !!p.is_connected, hasPlayed: false
+    }))
+  };
+  let subs = [];
+  if (game.status !== 'lobby' && game.current_black_card_id) {
+    subs = await getRoundSubmissions(gameId, game.current_round);
+    const played = new Set(subs.map(s => s.playerId));
+    for (const p of state.players) p.hasPlayed = played.has(p.id);
+    state.czarId = game.card_czar_player_id;
+    state.blackCard = await cardService.getCard(game.current_black_card_id);
+    state.phase = game.status === 'finished' ? 'result' : (live && live.phase) || 'play';
+    if (state.phase === 'play') {
+      state.msLeft = Math.max(0, ((live && live.deadline) || 0) - Date.now());
+    } else if (state.phase === 'judge') {
+      state.submissions = subs.map(s => ({ cards: s.cards })).sort((a, b) => a.cards[0].id - b.cards[0].id);
+    } else {
+      state.submissions = subs;
+      // The game ends on the round its winner reaches the target, so a finished game's top scorer won it.
+      const champion = game.status === 'finished' && players.find(p => p.score >= game.max_points);
+      state.winnerId = (live && live.winnerId) || (champion && champion.id) || null;
     }
   }
+  return { state, players, subs };
+}
 
+/** One player's view of a getState() snapshot: adds who they are, their hand and their own play. */
+async function stateFor(snapshot, playerId) {
+  const { state, subs } = snapshot;
+  const mine = subs.find(s => s.playerId === playerId);
   return {
-    gamePhase,
-    blackCard,
-    hand,
-    hasPlayed,
-    isCzar,
-    submissions,
-    players: playerList,
-    roundNumber: game.current_round,
-    maxPoints: game.max_points,
-    czarPlayerName: czar ? czar.name : '',
-    czarPlayerId: czar ? czar.id : null,
-    playerId
+    ...state,
+    you: playerId,
+    hand: state.status === 'playing' ? await cardService.getPlayerHand(playerId) : [],
+    yourPlay: mine ? mine.cards : null
   };
 }
 
-/**
- * Increment the `times_played` counter for every deck used in a game.
- *
- * Called once when the host starts the game so deck popularity can be tracked
- * and displayed in the deck selection UI.
- *
- * @param {string} gameCode - The 6-character game code.
- * @returns {Promise<void>}
- */
-async function incrementDeckPlayCounts(gameCode) {
-  // Subquery fetches all deck IDs linked to this game via the junction table
-  await pool.execute(
-    'UPDATE decks SET times_played = times_played + 1 WHERE id IN (SELECT deck_id FROM game_decks WHERE game_id = ?)',
-    [gameCode]
-  );
-}
-
-/**
- * Remove abandoned games and all their associated data from the database.
- *
- * A game is considered abandoned if:
- *   - It is "playing" with no connected players for over 30 minutes.
- *   - It has been in "lobby" status for over 60 minutes (never started).
- *   - It has been "finished" for over 10 minutes (results already shown).
- *
- * Each game is deleted within its own transaction so a failure on one game does
- * not prevent cleanup of others. Deletion order respects foreign key constraints:
- * child tables are cleared before parent rows.
- *
- * This function is designed to be called periodically (e.g. every 5 minutes) and
- * also once on server startup.
- *
- * @returns {Promise<void>}
- */
+/** Delete games nobody is connected to that have not changed for 30 minutes. */
 async function cleanupAbandonedGames() {
   try {
-    // Identify games that qualify as abandoned based on status-specific timeout thresholds
-    const [abandoned] = await pool.execute(`
-      SELECT g.id, g.status,
-        (SELECT COUNT(*) FROM players p WHERE p.game_id = g.id) as player_count,
-        (SELECT COUNT(*) FROM players p WHERE p.game_id = g.id AND p.is_connected = TRUE) as connected_count
-      FROM games g
-      WHERE
-        (g.status = 'playing' AND g.updated_at < NOW() - INTERVAL 30 MINUTE
-          AND NOT EXISTS (SELECT 1 FROM players p WHERE p.game_id = g.id AND p.is_connected = TRUE))
-        OR (g.status = 'lobby' AND g.updated_at < NOW() - INTERVAL 60 MINUTE)
-        OR (g.status = 'finished' AND g.updated_at < NOW() - INTERVAL 10 MINUTE)
-    `);
-
-    for (const game of abandoned) {
-      const conn = await pool.getConnection();
-      try {
-        await conn.beginTransaction();
-
-        // Delete in dependency order to satisfy foreign key constraints:
-        // 1. Discard pile references cards and games
-        await conn.execute('DELETE FROM discard_pile WHERE game_id = ?', [game.id]);
-        // 2. Round submissions reference games, players, and cards
-        await conn.execute('DELETE FROM round_submissions WHERE game_id = ?', [game.id]);
-        // 3. Player hands reference players and cards
-        await conn.execute('DELETE FROM player_hand WHERE player_id IN (SELECT id FROM players WHERE game_id = ?)', [game.id]);
-        // 4. Clear the Card Czar foreign key on the game before removing players
-        await conn.execute('UPDATE games SET card_czar_player_id = NULL WHERE id = ?', [game.id]);
-        // 5. Players reference games
-        await conn.execute('DELETE FROM players WHERE game_id = ?', [game.id]);
-        // 6. Game-deck associations
-        await conn.execute('DELETE FROM game_decks WHERE game_id = ?', [game.id]);
-        // 7. Finally, the game record itself
-        await conn.execute('DELETE FROM games WHERE id = ?', [game.id]);
-
-        await conn.commit();
-        console.log(`[Cleanup] Removed abandoned game ${game.id} (status: ${game.status}, players: ${game.player_count})`);
-      } catch (err) {
-        await conn.rollback();
-        console.error(`[Cleanup] Failed to clean game ${game.id}:`, err.message);
-      } finally {
-        conn.release();
-      }
+    const [stale] = await pool.execute(
+      `SELECT g.id FROM games g
+       WHERE g.updated_at < NOW() - INTERVAL 30 MINUTE
+         AND NOT EXISTS (SELECT 1 FROM players p WHERE p.game_id = g.id AND p.is_connected = TRUE)`);
+    for (const { id } of stale) {
+      await pool.tx(async (conn) => {
+        // games points at its Czar and players point at their game; break the loop before the cascade
+        await conn.execute('UPDATE games SET card_czar_player_id = NULL, current_black_card_id = NULL WHERE id = ?', [id]);
+        await conn.execute('DELETE FROM games WHERE id = ?', [id]);
+      }).catch(err => console.error(`[cleanup] game ${id}:`, err.message));
     }
-
-    if (abandoned.length > 0) {
-      console.log(`[Cleanup] Cleaned up ${abandoned.length} abandoned game(s)`);
-    }
+    if (stale.length) console.log(`[cleanup] removed ${stale.length} abandoned game(s)`);
   } catch (err) {
-    console.error('[Cleanup] Error during cleanup:', err.message);
+    console.error('[cleanup]', err.message);
   }
 }
 
 module.exports = {
-  generateGameCode, createGame, getGame, getPlayers, addPlayer,
-  getPlayerBySocketId, getPlayerById, updatePlayerSocket, disconnectPlayer,
-  getGameDecks, getConnectedPlayers, startRound, submitCards,
-  getRoundSubmissions, awardPoint, resetGame, autoPlayCards,
-  reconnectPlayer, incrementDeckPlayCounts, cleanupAbandonedGames
+  UserError, createGame, getGame, getPlayers, getPlayerBySocketId, getPlayerById, getPlayerByName,
+  addPlayer, updatePlayerSocket, disconnectPlayer, disconnectEveryone, reassignHost,
+  setMaxPoints, toggleDeck, incrementDeckPlayCounts, startRound, submitCards,
+  getRoundSubmissions, roundProgress, awardPoint, resetGame, getState, stateFor, cleanupAbandonedGames
 };

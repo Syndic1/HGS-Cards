@@ -1,220 +1,77 @@
 const { test, expect } = require('@playwright/test');
 
-/**
- * End-to-end test for Cards Against Humanity game flow.
- * 
- * Simulates 3 players joining a game, playing rounds until one wins.
- */
-test('full game flow: start, play, win', async ({ browser }) => {
-  // 1. Setup 3 players with separate browser contexts to simulate independent users
-  const hostContext = await browser.newContext();
-  const p2Context = await browser.newContext();
-  const p3Context = await browser.newContext();
-
-  const host = await hostContext.newPage();
-  const p2 = await p2Context.newPage();
-  const p3 = await p3Context.newPage();
-
-  const players = [host, p2, p3];
-  const names = ['Alice (Host)', 'Bob', 'Charlie'];
-
-  // 2. Join flow
-  // Host creates the game
-  await host.goto('/');
-  // Handle the prompt dialog for the host
-
-  await host.click('#create-game-btn');
-  host.on('dialog', async dialog => {
-    await dialog.accept(names[0]);
-  });
-  await expect(host).toHaveURL(/\/game\/[A-Z0-9]{6}/, { timeout: 10000 });
-  const gameUrl = host.url();
-  const gameCode = gameUrl.split('/').pop();
-
-  // Others join using the shared game code and form
-  for (let i = 1; i < players.length; i++) {
-    const p = players[i];
-    // Forward console logs to the test runner output for easier debugging
-    p.on('console', msg => console.log(`[${names[i]} Console] ${msg.text()}`));
-
-    await p.goto('/');
-    await p.fill('#game-code', gameCode);
-    await p.fill('#player-name', names[i]);
-    await p.click('#join-game-btn');
-    await expect(p).toHaveURL(new RegExp(`/game/${gameCode}`));
+// One smoke test of the whole loop: three players, a full game to 5 points, then back to the lobby.
+// Needs the database from db/init.sql + db/seed.sql (the seeded default deck is enough).
+test('three players can play a game to the end and start another', async ({ browser }) => {
+  const names = ['Alice', 'Bob', 'Charlie'];
+  const pages = [];
+  for (const name of names) {
+    const page = await (await browser.newContext()).newPage();
+    page.on('pageerror', (err) => { throw err; });
+    pages.push(page);
   }
+  const [host, ...guests] = pages;
 
-  // Forward host console logs too
-  host.on('console', msg => console.log(`[Alice Console] ${msg.text()}`));
+  // The host creates the game from the home page.
+  await host.goto('/');
+  await host.fill('#player-name', names[0]);
+  await expect(host.locator('#deck-picker .deck').first()).toBeVisible();
+  await host.click('#create-game-btn');
+  await expect(host).toHaveURL(/\/game\/[A-Z0-9]{6}$/);
+  const code = host.url().split('/').pop();
 
-  // 3. Lobby settings
-  // Wait for all players to be visible in the lobby list
-  await expect(host.locator('#lobby-players')).toContainText('Alice (Host)');
-  await expect(host.locator('#lobby-players')).toContainText('Bob');
-  await expect(host.locator('#lobby-players')).toContainText('Charlie');
+  // One guest joins with the code, the other follows the invite link and is asked for a name.
+  await guests[0].goto('/');
+  await guests[0].fill('#player-name', names[1]);
+  await guests[0].fill('#game-code', code.toLowerCase());
+  await guests[0].click('#join-game-btn');
+  await guests[1].goto(`/game/${code}`);
+  await guests[1].fill('#join-name', names[2]);
+  await guests[1].click('#join-form button');
 
-  // Set "Points to Win" to 5 for a faster test run
-  await host.click('#max-points-group button[data-points="5"]');
-  await expect(host.locator('#max-points-group button[data-points="5"]')).toHaveClass(/active/);
+  for (const name of names) await expect(host.locator('#lobby-players')).toContainText(name);
+  await expect(guests[0].locator('#start-game-btn')).toBeHidden();
 
-  // Start the game
+  await host.click('#points [data-points="5"]');
+  await expect(guests[1].locator('#points [data-points="5"]')).toHaveAttribute('aria-pressed', 'true');
   await host.click('#start-game-btn');
 
-  // 4. Gameplay Loop
-  // Play rounds until the "Game Over" screen appears
-  let roundCount = 0;
-  const lastRoundLabels = players.map(() => '');
-  const lastBlackCardTexts = players.map(() => '');
-  const maxRounds = 16; // Safety cap to prevent infinite loops if something hangs max + 1
-
-  while (roundCount < maxRounds) {
-    // 1. Check if game over view is visible
-    if (await host.isVisible('#gameover-view')) {
-      console.log('Game Over detected.');
-      break;
-    }
-
-    if (roundCount > 0) {
-      console.log(`Waiting for round ${roundCount + 1}...`);
-    }
-
-    roundCount++;
-    console.log(`Current round in test: ${roundCount}`);
-
-    // Wait for the round number to increment on ALL player screens OR game over to appear
-    for (let i = 0; i < players.length; i++) {
-      const p = players[i];
-      await expect(async () => {
-        const isGameOver = await p.isVisible('#gameover-view');
-        if (isGameOver) return true;
-
-        // Ensure the game view is active
-        const isGameVisible = await p.isVisible('#game-view');
-        if (!isGameVisible) return false;
-
-        // Check the data-round attributes we added to game.js
-        const roundAttr = await p.locator('#round-number').getAttribute('data-round');
-        const czarAttr = await p.locator('#czar-label').getAttribute('data-round');
-        const statusAttr = await p.locator('#game-status').getAttribute('data-round');
-
-        return roundAttr === roundCount.toString() &&
-          czarAttr === roundCount.toString() &&
-          statusAttr === roundCount.toString();
-      }).toPass({ timeout: 15000 });
-
-      lastRoundLabels[i] = await p.locator('#czar-label').textContent();
-      lastBlackCardTexts[i] = await p.locator('#black-card .card-text').textContent();
-    }
-
-
-    // Small delay to ensure all UI components (like the hand) are fully rendered
-    await host.waitForTimeout(1000);
-
-    // If any page shows game over after the sync, we're done
-    if (await host.isVisible('#gameover-view')) {
-      console.log('Game Over detected after sync.');
-      break;
-    }
-
-    // 2. Determine who is the Card Czar this round
-    let czar = null;
-    let submitters = [];
-
-    // Identify roles within expect.toPass to handle any brief UI inconsistencies
-    await expect(async () => {
-      czar = null;
-      submitters = [];
-      for (let i = 0; i < players.length; i++) {
-        const p = players[i];
-        const labelText = await p.locator('#czar-label').textContent();
-        const roundAttr = await p.locator('#czar-label').getAttribute('data-round');
-
-        // We only accept roles if the attribute matches the current round
-        if (roundAttr !== roundCount.toString()) {
-          throw new Error(`Player ${names[i]} is on round attr ${roundAttr}, expected ${roundCount}`);
-        }
-
-        if (labelText.includes('You are the Card Czar')) {
-          czar = p;
-        } else {
-          submitters.push(p);
-        }
+  for (let round = 1; round <= 15; round++) {
+    for (const page of pages) await expect(page.locator('#round')).toHaveText(String(round));
+    let czar;
+    for (const page of pages) {
+      if ((await page.locator('#hand-label').textContent()).includes('judging')) {
+        czar = page;
+        continue;
       }
-
-      if (!czar) throw new Error('Czar not identified yet');
-      if (submitters.length !== players.length - 1) throw new Error('Incorrect number of submitters');
-    }).toPass();
-
-    console.log(`Czar identified: ${names[players.indexOf(czar)]}`);
-
-    // 3. Submitter actions
-    for (const sub of submitters) {
-      // Wait for the hand to be visible
-      const hand = sub.locator('#player-hand');
-      await expect(hand).toBeVisible();
-
-      // Determine pickCount from the status text (e.g., "Select 1 card to play")
-      // Use expect.toPass to wait for the message to appear, handling any brief UI resets
-      let subPickCount = 1;
-      await expect(async () => {
-        const statusText = await sub.locator('#game-status').textContent();
-        const pickMatch = statusText.match(/Select (\d+) card/);
-        if (!pickMatch) {
-          throw new Error(`Could not determine pickCount for ${names[players.indexOf(sub)]} from status: "${statusText}"`);
-        }
-        subPickCount = parseInt(pickMatch[1], 10);
-      }).toPass();
-      console.log(`Player ${names[players.indexOf(sub)]} needs to select ${subPickCount} cards.`);
-
-      for (let i = 0; i < subPickCount; i++) {
-        const card = sub.locator('#player-hand .white-card').nth(i);
-        await card.waitFor({ state: 'visible' });
-        console.log(`  Submitting card ${i + 1}/${subPickCount} for ${names[players.indexOf(sub)]}...`);
-        await card.click({ force: true });
-        console.log(`  Card ${i + 1} clicked.`);
+      await expect(page.locator('#hand .card')).not.toHaveCount(0);
+      // Pick cards until the play button appears (1 to 3, depending on the black card).
+      for (let i = 0; i < 3 && !(await page.locator('#play-btn').isVisible()); i++) {
+        await page.locator('#hand .card').nth(i).click();
       }
-
-      const submitBtn = sub.locator('#submit-cards-btn');
-      await expect(submitBtn).toBeVisible({ timeout: 10000 });
-      console.log(`  Clicking submit button for ${names[players.indexOf(sub)]}...`);
-      await submitBtn.click({ force: true });
-      await expect(submitBtn).toHaveText('Submitted!');
+      await page.click('#play-btn');
     }
+    expect(czar, 'exactly one player judges').toBeTruthy();
 
-    if (!czar) throw new Error('No Card Czar found in round ' + roundCount);
+    // Plays reach the Czar without names; picking one ends the round for everybody.
+    await expect(czar.locator('#table button.play')).toHaveCount(2);
+    await expect(czar.locator('#table .play-name')).toHaveCount(0);
+    await czar.locator('#table button.play').first().click();
+    await czar.click('#pick-btn');
+    for (const page of pages) await expect(page.locator('#table .winner, #view-over:not([hidden])').first()).toBeVisible();
 
-    // 4. Czar action
-    console.log(`Waiting for submissions area for Czar...`);
-    await expect(czar.locator('#submissions-area')).toBeVisible({ timeout: 20000 });
-    const firstSubmission = czar.locator('#submissions-list .submission-group').first();
-    await firstSubmission.waitFor({ state: 'visible' });
-    console.log(`Czar picking first submission...`);
-    await firstSubmission.click({ force: true });
-
-    // Click the confirmation button that appears after selection
-    const confirmBtn = czar.locator('#czar-confirm-btn');
-    await expect(confirmBtn).toBeVisible({ timeout: 10000 });
-    console.log(`Czar clicking confirmation button...`);
-    await confirmBtn.click();
-
-    // Wait for the result to be shown to the host to confirm the round is processed
-    console.log(`Waiting for round result...`);
-    await expect(host.locator('#round-result')).not.toHaveClass(/hidden/, { timeout: 20000 });
-
-    // Small delay to let everyone see the result (matching server delay)
-    await host.waitForTimeout(2000);
+    if (await host.locator('#view-over').isVisible()) break;
+    await expect(host.locator('#round')).toHaveText(String(round + 1), { timeout: 15000 });
   }
 
-  // 5. Game Over verification
-  await expect(host.locator('#gameover-view')).toBeVisible();
-  await expect(host.locator('#gameover-view h1')).toHaveText('Game Over!');
+  for (const page of pages) await expect(page.locator('#over-title')).toContainText(/wins? the game/);
+  await expect(host.locator('#final-scores .score').first()).toHaveText('5');
 
-  // Verify "Play Again" restores the lobby for everyone
+  // A refresh mid-session puts the player straight back in their seat.
+  await guests[0].reload();
+  await expect(guests[0].locator('#over-title')).toBeVisible();
+
   await host.click('#play-again-btn');
-
-  for (const p of players) {
-    await expect(p.locator('#lobby-view')).toBeVisible();
-    // Verify names are still in the lobby
-    await expect(p.locator('#lobby-players')).toContainText(names[0]);
-  }
+  for (const page of pages) await expect(page.locator('#view-lobby')).toBeVisible();
+  await expect(host.locator('#lobby-players .player')).toHaveCount(3);
 });

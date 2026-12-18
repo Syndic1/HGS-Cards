@@ -2,226 +2,116 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Game - Cards Against Humanity</title>
-  <!-- Inter font — modern, clean sans-serif for UI text -->
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HGS Cards</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <!-- Main stylesheet for theming, game layout, card styling, and animations -->
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
+  <p id="offline" class="offline" role="status" hidden>Connection lost. Reconnecting…</p>
 
-  <!-- ================================================================
-       LOBBY VIEW
-       Shown before the game starts. Displays the game code for sharing,
-       a list of connected players, and (for the host only) game settings
-       including points-to-win and deck selection. The host can start the
-       game once enough players have joined.
-       ================================================================ -->
-  <div id="lobby-view" class="view">
-    <div class="container">
-      <header class="lobby-header">
-        <h1>Cards Against Humanity</h1>
-        <!-- Game code display -- players share this code so others can join -->
-        <div class="game-code-display">
-          <span>Game Code:</span>
-          <!-- Dynamically populated by game.js with the game code from the URL -->
-          <span id="lobby-game-code" class="code"></span>
-          <!-- Copies the game code to the clipboard -->
-          <button id="copy-code-btn" class="btn btn-small" title="Copy code">Copy</button>
-        </div>
-      </header>
+  <!-- Arriving by invite link: all we need is a name. -->
+  <main id="view-join" class="narrow" hidden>
+    <a class="wordmark small" href="/">HGS Cards</a>
+    <h1>Join game <span id="join-code" class="code"></span></h1>
+    <form id="join-form" class="option">
+      <div class="field">
+        <label for="join-name">Your name</label>
+        <input type="text" id="join-name" maxlength="20" autocomplete="nickname" required>
+      </div>
+      <p id="join-error" class="form-error" role="alert"></p>
+      <button class="btn primary">Join game</button>
+      <a class="quiet-link" href="/">Start a different game</a>
+    </form>
+  </main>
 
-      <!-- Two-column lobby layout: players on the left, settings on the right.
-           Collapses to single column on mobile (<640px). -->
-      <div class="lobby-content">
-
-        <!-- Player list panel -- dynamically populated by game.js via Socket.IO -->
-        <div class="card-panel">
-          <h2>Players</h2>
-          <!-- Dynamic list: <li> elements are added/removed as players join/leave -->
-          <ul id="lobby-players" class="player-list"></ul>
-          <!-- Shows "N player(s) connected" -->
-          <p id="lobby-player-count" class="player-count"></p>
-        </div>
-
-        <!-- Host-only settings panel -- hidden for non-host players via game.js.
-             Contains the points-to-win selector, deck toggles, and start button. -->
-        <div class="card-panel" id="host-settings">
-          <h2>Game Settings</h2>
-
-          <!-- Points-to-win selector -- uses a button group with data-points attributes.
-               The active button is highlighted; clicking emits update_settings via Socket.IO. -->
-          <div class="form-group">
-            <label>Points to Win</label>
-            <div class="btn-group" id="max-points-group">
-              <button class="btn btn-small" data-points="5">5</button>
-              <button class="btn btn-small active" data-points="7">7</button>
-              <button class="btn btn-small" data-points="10">10</button>
-              <button class="btn btn-small" data-points="15">15</button>
-            </div>
+  <main id="view-lobby" class="lobby" hidden>
+    <a class="wordmark small" href="/">HGS Cards</a>
+    <header class="lobby-head">
+      <p class="lobby-code-line">Game code <span id="lobby-code" class="code big"></span></p>
+      <button id="copy-link-btn" class="btn ghost">Copy invite link</button>
+      <p id="lobby-hint" class="hint" aria-live="polite"></p>
+    </header>
+    <div class="lobby-cols">
+      <section>
+        <h2>Players</h2>
+        <ul id="lobby-players" class="players"></ul>
+      </section>
+      <section>
+        <h2>Game</h2>
+        <div class="field">
+          <span class="label">Points to win</span>
+          <div id="points" class="segmented">
+            <button type="button" data-points="5">5</button>
+            <button type="button" data-points="7">7</button>
+            <button type="button" data-points="10">10</button>
+            <button type="button" data-points="15">15</button>
           </div>
-
-          <!-- Deck selection for the lobby -- dynamically populated with checkboxes
-               for all available decks. Default decks are pre-checked and locked. -->
-          <div class="form-group">
-            <h3>Decks</h3>
-            <div id="lobby-decks" class="deck-list"></div>
-          </div>
-
-          <!-- Start button -- only the host can trigger this -->
-          <button id="start-game-btn" class="btn btn-primary btn-large">Start Game</button>
         </div>
-      </div>
+        <div class="field">
+          <span class="label">Decks</span>
+          <div id="lobby-decks" class="deck-picker">Loading decks…</div>
+        </div>
+        <button id="start-game-btn" class="btn primary" hidden>Start game</button>
+      </section>
     </div>
-  </div>
+  </main>
 
-  <!-- ================================================================
-       GAME VIEW
-       The main gameplay area. Uses a CSS Grid layout with three regions:
-       top bar (round info + timer), scoreboard sidebar, and the central
-       game area. On mobile the scoreboard collapses to a horizontal strip.
-
-       Hidden by default; revealed by game.js when the game starts or on
-       reconnection during an active game.
-       ================================================================ -->
-  <div id="game-view" class="view hidden">
-    <div class="game-layout">
-
-      <!-- ---- Top bar ---- Round number, game code, and countdown timer -->
-      <div class="game-topbar">
-        <div class="game-info">
-          <!-- Current round number, updated each round by game.js -->
-          <span class="round-label">Round <span id="round-number">0</span></span>
-          <!-- Small game code reference in the top bar -->
-          <span class="game-code-small" id="game-code-small"></span>
-        </div>
-        <!-- Phase indicator pill showing current game phase -->
-        <div class="phase-indicator" id="phase-indicator" data-phase="waiting">
-          <span class="phase-dot"></span>
-          <span class="phase-text" id="phase-text">Waiting</span>
-        </div>
-        <!-- Timer bar: the inner fill element shrinks from 100% to 0% width
-             over 90 seconds. CSS transitions animate the width change smoothly.
-             Colour classes (warning, danger) are added as time runs low. -->
-        <div id="timer-bar" class="timer-bar">
-          <div id="timer-fill" class="timer-fill"></div>
-        </div>
+  <main id="view-game" class="game" hidden>
+    <header class="topbar">
+      <span class="topbar-round">Round <span id="round"></span></span>
+      <span id="target" class="topbar-dim"></span>
+      <span id="game-code" class="code topbar-dim"></span>
+      <button id="history-btn" class="btn ghost small">History</button>
+      <div id="timer" class="timer" hidden>
+        <div class="timer-track"><div id="timer-fill" class="timer-fill"></div></div>
+        <span id="timer-text" class="timer-text"></span>
       </div>
+    </header>
 
-      <!-- ---- Scoreboard sidebar ----
-           Shows all players sorted by score (highest first).
-           On desktop this is a fixed-width left column; on mobile it becomes
-           a horizontal scrollable strip below the top bar. -->
-      <div class="scoreboard" id="scoreboard">
-        <h3>Players</h3>
-        <!-- Dynamic player list with name and score, updated after each round -->
-        <ul id="game-players"></ul>
+    <ul id="players" class="players scores" aria-label="Scores"></ul>
+
+    <section class="board">
+      <div id="black" class="black-slot"></div>
+      <div class="board-side">
+        <p id="status" class="status" aria-live="polite"></p>
+        <div id="table" class="table-area"></div>
+        <button id="pick-btn" class="btn primary" hidden>Pick this one</button>
       </div>
+    </section>
 
-      <!-- ---- Main game area ---- Black card, status messages, submissions, and results -->
-      <div class="game-main">
+    <footer class="hand-area">
+      <h2 id="hand-label" class="hand-label">Your hand</h2>
+      <div id="hand" class="hand"></div>
+      <div class="play-bar"><button id="play-btn" class="btn primary" hidden>Play this card</button></div>
+    </footer>
+  </main>
 
-        <!-- Black card display area -- the current round's prompt card.
-             Blank slots (underscores) are rendered as styled spans.
-             The Card Czar label below indicates who is judging this round. -->
-        <div class="black-card-area">
-          <div id="black-card" class="card black-card">
-            <p class="card-text">Waiting for round to start...</p>
-          </div>
-          <!-- Dynamically set to "You are the Card Czar!" or "Card Czar: <name>" -->
-          <div id="czar-label" class="czar-label"></div>
-        </div>
-
-        <!-- Status message area -- contextual instructions for the player.
-             Examples: "Select 1 card to play", "Waiting for 2 players...",
-             "The Card Czar is choosing..." -->
-        <div id="game-status" class="game-status"></div>
-
-        <!-- Submissions area -- hidden during the play phase.
-             Revealed when all players have submitted their white cards.
-             For the Card Czar: submission groups are clickable to pick a winner.
-             For other players: submissions are shown in read-only mode. -->
-        <div id="submissions-area" class="submissions-area hidden">
-          <h3>Pick a winner!</h3>
-          <!-- Dynamic container for submission group elements -->
-          <div id="submissions-list" class="submissions-list"></div>
-        </div>
-
-        <!-- Round result area -- hidden during play and reveal phases.
-             Shown after the Card Czar picks a winner, displaying the
-             winner's name, winning white card(s), and all submissions
-             with player names revealed. -->
-        <div id="round-result" class="round-result hidden"></div>
-      </div>
-
-      <!-- ---- Player hand area ----
-           Spans the full width at the bottom of the game layout.
-           Contains the player's white cards in a horizontally scrollable
-           strip with CSS scroll-snap for card browsing. The Card Czar's
-           hand is visible but non-interactive during their turn. -->
-      <div class="hand-area">
-        <!-- Label changes to "Your Hand (Czar - not playing this round)" when Card Czar -->
-        <div id="hand-label" class="hand-label">Your Hand</div>
-        <!-- Dynamic container: white card elements are rendered here by game.js -->
-        <div id="player-hand" class="player-hand"></div>
-        <!-- Submit button -- hidden until the correct number of cards is selected.
-             Disabled after submission to prevent double-plays. -->
-        <button id="submit-cards-btn" class="btn btn-primary btn-large hidden">Play Selected</button>
-      </div>
+  <main id="view-over" class="narrow over" hidden>
+    <a class="wordmark small" href="/">HGS Cards</a>
+    <h1 id="over-title"></h1>
+    <div id="over-black" class="black-slot"></div>
+    <ul id="final-scores" class="players"></ul>
+    <div class="over-actions">
+      <button id="play-again-btn" class="btn primary" hidden>Play again</button>
+      <a href="/" class="btn ghost">Leave</a>
     </div>
-  </div>
+    <p id="over-hint" class="hint"></p>
+  </main>
 
-  <!-- ================================================================
-       GAME OVER VIEW
-       Displayed when a player reaches the target score. Shows the final
-       ranked scoreboard and action buttons for playing again or starting
-       a new game. Hidden by default.
-       ================================================================ -->
-  <div id="gameover-view" class="view hidden">
-    <div class="container">
-      <div class="card-panel gameover-panel">
-        <h1>Game Over!</h1>
-        <!-- Final scoreboard -- rows are dynamically created by game.js.
-             The first-place row receives special accent styling via CSS. -->
-        <div id="final-scoreboard" class="final-scoreboard"></div>
-        <div class="gameover-actions">
-          <!-- Emits a play_again Socket.IO event to restart with the same players -->
-          <button id="play-again-btn" class="btn btn-primary">Play Again</button>
-          <!-- Returns to the landing page for a completely new game -->
-          <a href="/" class="btn btn-secondary">New Game</a>
-        </div>
-      </div>
-    </div>
-  </div>
+  <dialog id="history" class="history">
+    <form method="dialog" class="history-head">
+      <h2>Rounds so far</h2>
+      <button class="btn ghost small">Close</button>
+    </form>
+    <ul id="history-list" class="history-list"></ul>
+  </dialog>
 
-  <!-- ================================================================
-       Round history sidebar
-       A fixed-position panel that slides in from the right edge of the
-       screen when the toggle button (hamburger icon) is clicked. Lists
-       all completed rounds in reverse chronological order, showing the
-       black card, the winner, and their white card(s).
-       ================================================================ -->
-  <!-- Toggle button: fixed to the top-right corner of the viewport -->
-  <div id="history-toggle" class="history-toggle" title="Round History">&#9776;</div>
-  <!-- Slide-in panel: translated off-screen by default, animated via CSS transition -->
-  <div id="history-panel" class="history-panel hidden">
-    <h3>Round History</h3>
-    <!-- Dynamic list of history items, populated by game.js after each round -->
-    <div id="history-list" class="history-list"></div>
-  </div>
-
-  <!-- Toast notification container -- positioned fixed at bottom-right.
-       Toast elements are dynamically appended here by showToast(). -->
-  <div id="toast-container" class="toast-container"></div>
-
-  <!-- Socket.IO client library (served by the Node.js server) -->
+  <div id="toasts" class="toasts"></div>
   <script src="/socket.io/socket.io.js"></script>
-  <!-- Card rendering utilities (white cards, black cards, submission groups) -->
-  <script src="/js/cards.js"></script>
-  <!-- Main game client: Socket.IO event handlers, view management, and UI logic -->
+  <script src="/js/ui.js"></script>
   <script src="/js/game.js"></script>
 </body>
 </html>

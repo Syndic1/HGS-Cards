@@ -110,11 +110,19 @@ If the host is offline for ten seconds the role passes to the next connected pla
 
 ### What is only in memory
 
-The round phase, the play clock and the browser keys live in the server process. After a
-restart everyone's page reconnects by itself, the current round resumes in its play phase
-with a fresh clock, and five seconds later it moves on to judging if every connected player
-has already played. A restart during the 8-second result pause lets the Czar pick that round
-again.
+The round's phase and winner are stored on the game (`games.round_phase`,
+`games.round_winner_id`). Only the timers and the browser keys live in the server process.
+After a restart everyone's page reconnects by itself and the round carries on in the phase
+it was in, with its clock started afresh: 90 seconds to play, 60 for an absent Czar, 8 on a
+result.
+
+A database created before these two columns existed needs them added once:
+
+```sql
+ALTER TABLE games
+  ADD COLUMN round_phase ENUM('play', 'judge', 'result') DEFAULT NULL,
+  ADD COLUMN round_winner_id INT DEFAULT NULL;
+```
 
 Each player can pick their own table colour (home page, lobby, and the in-game "History and
 colour" panel); it is kept in that browser's `localStorage`.

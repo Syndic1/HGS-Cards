@@ -136,8 +136,8 @@ async function startRound(gameId) {
     if (!blackCard) return null;
 
     await conn.execute(
-      `UPDATE games SET status = 'playing', current_round = current_round + 1,
-         card_czar_player_id = ?, current_black_card_id = ? WHERE id = ?`,
+      `UPDATE games SET status = 'playing', current_round = current_round + 1, round_phase = 'play',
+         round_winner_id = NULL, card_czar_player_id = ?, current_black_card_id = ? WHERE id = ?`,
       [czar.id, blackCard.id, gameId]);
     for (const p of players) {
       const extra = blackCard.pick === 3 && p.id !== czar.id ? 2 : 0;
@@ -199,21 +199,33 @@ async function roundProgress(game) {
   return { waiting, submitted: subs.length };
 }
 
-/** Give the round's winner a point; the game finishes when they reach the target. */
+/** The round moves from playing to judging. */
+const startJudging = (gameId) => pool.execute("UPDATE games SET round_phase = 'judge' WHERE id = ?", [gameId]);
+
+/**
+ * End the round: its winner scores a point and the round is marked as decided, in one
+ * transaction, so that no restart can leave a point given for a round still open to judging.
+ * The game finishes when the winner reaches the target. Returns whether it did.
+ */
 async function awardPoint(gameId, playerId) {
-  await pool.execute('UPDATE players SET score = score + 1 WHERE id = ? AND game_id = ?', [playerId, gameId]);
-  const [[row]] = await pool.execute(
-    'SELECT p.score >= g.max_points AS won FROM players p JOIN games g ON g.id = p.game_id WHERE p.id = ?', [playerId]);
-  const gameOver = !!(row && row.won);
-  if (gameOver) await pool.execute("UPDATE games SET status = 'finished' WHERE id = ?", [gameId]);
-  return gameOver;
+  return pool.tx(async (conn) => {
+    await conn.execute('UPDATE players SET score = score + 1 WHERE id = ? AND game_id = ?', [playerId, gameId]);
+    const [[row]] = await conn.execute(
+      'SELECT p.score >= g.max_points AS won FROM players p JOIN games g ON g.id = p.game_id WHERE p.id = ?', [playerId]);
+    const gameOver = !!(row && row.won);
+    await conn.execute(
+      "UPDATE games SET round_phase = 'result', round_winner_id = ?, status = ? WHERE id = ?",
+      [playerId, gameOver ? 'finished' : 'playing', gameId]);
+    return gameOver;
+  });
 }
 
 /** Back to the lobby with the same players: scores, hands, plays and discards cleared. */
 async function resetGame(gameId) {
   await pool.tx(async (conn) => {
     await conn.execute(
-      "UPDATE games SET status = 'lobby', current_round = 0, current_black_card_id = NULL, card_czar_player_id = NULL WHERE id = ?",
+      `UPDATE games SET status = 'lobby', current_round = 0, current_black_card_id = NULL, card_czar_player_id = NULL,
+         round_phase = NULL, round_winner_id = NULL WHERE id = ?`,
       [gameId]);
     await conn.execute('UPDATE players SET score = 0 WHERE game_id = ?', [gameId]);
     await conn.execute('DELETE FROM player_hand WHERE player_id IN (SELECT id FROM players WHERE game_id = ?)', [gameId]);
@@ -223,12 +235,12 @@ async function resetGame(gameId) {
 }
 
 /**
- * Everything the clients are shown, minus the per-player parts (see stateFor). `live` is the
- * socket layer's in-memory round state ({ phase, deadline, winnerId }); the rest is the database.
+ * Everything the clients are shown, minus the per-player parts (see stateFor). `deadline` is
+ * when the socket layer's play clock runs out; the rest is the database.
  * While the Czar is judging, plays go out without names, ordered by card id so that the order
  * says nothing about who played what and is the same on every screen.
  */
-async function getState(gameId, live) {
+async function getState(gameId, deadline) {
   const game = await getGame(gameId);
   if (!game) return null;
   const [players, deckIds] = await Promise.all([getPlayers(gameId), getGameDeckIds(gameId)]);
@@ -250,16 +262,14 @@ async function getState(gameId, live) {
     for (const p of state.players) p.hasPlayed = played.has(p.id);
     state.czarId = game.card_czar_player_id;
     state.blackCard = await cardService.getCard(game.current_black_card_id);
-    state.phase = game.status === 'finished' ? 'result' : (live && live.phase) || 'play';
+    state.phase = game.round_phase || 'play';
     if (state.phase === 'play') {
-      state.msLeft = Math.max(0, ((live && live.deadline) || 0) - Date.now());
+      state.msLeft = Math.max(0, (deadline || 0) - Date.now());
     } else if (state.phase === 'judge') {
       state.submissions = subs.map(s => ({ cards: s.cards })).sort((a, b) => a.cards[0].id - b.cards[0].id);
     } else {
       state.submissions = subs;
-      // The game ends on the round its winner reaches the target, so a finished game's top scorer won it.
-      const champion = game.status === 'finished' && players.find(p => p.score >= game.max_points);
-      state.winnerId = (live && live.winnerId) || (champion && champion.id) || null;
+      state.winnerId = game.round_winner_id;
     }
   }
   return { state, players, subs };
@@ -301,5 +311,5 @@ module.exports = {
   UserError, createGame, getGame, getPlayers, getPlayerBySocketId, getPlayerById, getPlayerByName,
   addPlayer, updatePlayerSocket, disconnectPlayer, disconnectEveryone, reassignHost,
   setMaxPoints, toggleDeck, incrementDeckPlayCounts, startRound, submitCards,
-  getRoundSubmissions, roundProgress, awardPoint, resetGame, getState, stateFor, cleanupAbandonedGames
+  getRoundSubmissions, roundProgress, startJudging, awardPoint, resetGame, getState, stateFor, cleanupAbandonedGames
 };

@@ -111,6 +111,11 @@ CREATE TABLE games (
   card_czar_player_id INT,
   -- The score threshold required to win the game
   max_points INT DEFAULT 7,
+  -- Where the current round has got to (NULL in the lobby), kept here so a server
+  -- restart picks the round up where it was
+  round_phase ENUM('play', 'judge', 'result') DEFAULT NULL,
+  -- The player who won the current round, once it is in its result phase
+  round_winner_id INT DEFAULT NULL,
   -- When this game session was created
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   -- Automatically updated whenever the game row is modified

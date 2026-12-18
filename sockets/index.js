@@ -17,7 +17,11 @@ const HOST_GRACE_MS = 10_000; // a host who drops gets this long to return befor
 const SETTLE_MS = 5_000;      // after a restart, time for everyone to reconnect before the round moves on
 const POINT_OPTIONS = [5, 7, 10, 15];
 
-/** Round state that lives only in memory, by game code: { round, phase, deadline, timer, czarTimer, winnerId }. */
+/**
+ * The timers of each game's current round, by game code: { round, phase, deadline, timer, czarTimer }.
+ * The phase itself is stored on the game; the copy here is what the timers and handlers check
+ * without a query, and it is rebuilt from the game after a restart (see join_game).
+ */
 const rounds = new Map();
 /** The browser key each player last joined with, by player id (see join_game). */
 const keys = new Map();
@@ -29,7 +33,8 @@ module.exports = function setupSockets(io) {
   const starting = new Set(); // games whose first round is being dealt, against a double "start"
 
   async function broadcast(code) {
-    const snapshot = await gameService.getState(code, rounds.get(code));
+    const live = rounds.get(code);
+    const snapshot = await gameService.getState(code, live && live.deadline);
     if (!snapshot) return;
     await Promise.all(snapshot.players
       .filter(p => p.is_connected && p.socket_id)
@@ -82,6 +87,7 @@ module.exports = function setupSockets(io) {
     if (waiting && !timedOut) return;
     clearTimeout(live.timer);
     live.phase = 'judge';
+    await gameService.startJudging(code);
     armCzarTimer(code, live);
   }
 
@@ -101,11 +107,13 @@ module.exports = function setupSockets(io) {
   async function finishRound(code, live, winnerId) {
     if (live.phase !== 'judge') return; // set below before any await, so a second pick cannot score twice
     live.phase = 'result';
-    live.winnerId = winnerId;
     clearTimeout(live.czarTimer);
     const gameOver = await gameService.awardPoint(code, winnerId);
     await broadcast(code);
-    if (gameOver) return;
+    if (!gameOver) scheduleNextRound(code, live);
+  }
+
+  function scheduleNextRound(code, live) {
     live.timer = later(RESULT_MS, 'next_round', async () => {
       if (!(await startRound(code))) {
         io.to(code).emit('game_error', { message: 'The next round could not start: nobody is connected, or the decks have no black cards.' });
@@ -166,13 +174,17 @@ module.exports = function setupSockets(io) {
 
       const live = rounds.get(code);
       if (game.status === 'playing' && (!live || live.round !== game.current_round)) {
-        // shortcut: the phase is only in memory, so after a restart every round resumes as "playing"
-        // and moves on from what the table shows; a restart during the 8s result pause lets the Czar
-        // pick again. Store the phase on `games` if restarts mid-game become common.
-        const restored = { round: game.current_round, phase: 'play' };
+        // The server restarted mid-round: pick the round up in the phase the game records, with fresh timers.
+        const restored = { round: game.current_round, phase: game.round_phase || 'play' };
         setRound(code, restored);
-        armPlayTimer(code, restored);
-        later(SETTLE_MS, 'restore', () => reveal(code).then(() => broadcast(code)));
+        if (restored.phase === 'play') {
+          armPlayTimer(code, restored);
+          later(SETTLE_MS, 'restore', () => reveal(code).then(() => broadcast(code)));
+        } else if (restored.phase === 'judge') {
+          armCzarTimer(code, restored);
+        } else {
+          scheduleNextRound(code, restored);
+        }
       }
       await broadcast(code);
     });

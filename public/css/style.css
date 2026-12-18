@@ -24,7 +24,7 @@ body {
   margin: 0;
   min-height: 100vh;
   min-height: 100dvh;
-  background: var(--table) radial-gradient(120% 45rem at 50% 0, #4a6a94, var(--table)) no-repeat;
+  background: var(--table) radial-gradient(120% 45rem at 50% 0, color-mix(in srgb, var(--table) 88%, white), var(--table)) no-repeat;
   color: var(--paper);
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
@@ -92,6 +92,11 @@ input[type="checkbox"] { width: 1.15rem; height: 1.15rem; accent-color: var(--ma
 .segmented button[aria-pressed="true"] { background: var(--marker); color: var(--ink); }
 .segmented button:disabled { cursor: default; }
 .segmented button:disabled:not([aria-pressed="true"]) { opacity: .5; }
+
+.colour-picker { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.colour-picker .label { margin-right: .3rem; color: var(--dim); }
+.swatch { width: 1.9rem; height: 1.9rem; border-radius: 50%; border: 2px solid var(--line); padding: 0; cursor: pointer; }
+.swatch[aria-pressed="true"] { border-color: var(--paper); box-shadow: 0 0 0 2px var(--paper); }
 
 /* ---------- cards ---------- */
 

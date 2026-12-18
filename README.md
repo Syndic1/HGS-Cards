@@ -116,6 +116,9 @@ with a fresh clock, and five seconds later it moves on to judging if every conne
 has already played. A restart during the 8-second result pause lets the Czar pick that round
 again.
 
+Each player can pick their own table colour (home page, lobby, and the in-game "History and
+colour" panel); it is kept in that browser's `localStorage`.
+
 ## Decks
 
 `GET /api/decks` lists every deck with its card counts. A deck marked `is_default` is part

@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/style.css">
+  <script src="/js/ui.js"></script>
 </head>
 <body>
   <p id="offline" class="offline" role="status" hidden>Connection lost. Reconnecting…</p>
@@ -33,6 +34,7 @@
       <p class="lobby-code-line">Game code <span id="lobby-code" class="code big"></span></p>
       <button id="copy-link-btn" class="btn ghost">Copy invite link</button>
       <p id="lobby-hint" class="hint" aria-live="polite"></p>
+      <div class="colour-picker"></div>
     </header>
     <div class="lobby-cols">
       <section>
@@ -64,7 +66,7 @@
       <span class="topbar-round">Round <span id="round"></span></span>
       <span id="target" class="topbar-dim"></span>
       <span id="game-code" class="code topbar-dim"></span>
-      <button id="history-btn" class="btn ghost small">History</button>
+      <button id="history-btn" class="btn ghost small">History and colour</button>
       <div id="timer" class="timer" hidden>
         <div class="timer-track"><div id="timer-fill" class="timer-fill"></div></div>
         <span id="timer-text" class="timer-text"></span>
@@ -107,11 +109,11 @@
       <button class="btn ghost small">Close</button>
     </form>
     <ul id="history-list" class="history-list"></ul>
+    <div class="colour-picker" style="margin-top: 1.25rem"></div>
   </dialog>
 
   <div id="toasts" class="toasts"></div>
   <script src="/socket.io/socket.io.js"></script>
-  <script src="/js/ui.js"></script>
   <script src="/js/game.js"></script>
 </body>
 </html>

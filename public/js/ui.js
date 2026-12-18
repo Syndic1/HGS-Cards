@@ -1,5 +1,41 @@
 /* Shared by the home page and the game page. Everything is built with textContent:
    names and card text come from other players and uploaded decks, so none of it is ever parsed as HTML. */
+/* Table colours. Each player picks their own; it is remembered in this browser. */
+const TABLES = {
+  'Dusty blue': ['#3d5a80', '#2b4160'],
+  'Cobalt': ['#2a3fd6', '#1c2b9c'],
+  'Card-table green': ['#1f6b4a', '#154d35'],
+  'Midnight navy': ['#1f2a44', '#151d31'],
+  'Aubergine': ['#4a2545', '#331830'],
+  'Deep teal': ['#1d5560', '#133b43'],
+  'Brick red': ['#a63d2f', '#7c2c21'],
+  'Charcoal': ['#2e2e33', '#1e1e22']
+};
+
+function setTable(name) {
+  if (!TABLES[name]) name = 'Dusty blue';
+  document.documentElement.style.setProperty('--table', TABLES[name][0]);
+  document.documentElement.style.setProperty('--table-deep', TABLES[name][1]);
+  localStorage.setItem('table', name);
+  for (const b of document.querySelectorAll('.swatch')) b.setAttribute('aria-pressed', b.title === name);
+}
+setTable(localStorage.getItem('table')); // this script is in <head>, so the colour is set before first paint
+
+document.addEventListener('DOMContentLoaded', () => {
+  for (const holder of document.querySelectorAll('.colour-picker')) {
+    holder.append(UI.el('span', 'label', 'Table colour'), ...Object.keys(TABLES).map((name) => {
+      const b = UI.el('button', 'swatch');
+      b.type = 'button';
+      b.title = name;
+      b.setAttribute('aria-label', name);
+      b.style.background = TABLES[name][0];
+      b.addEventListener('click', () => setTable(name));
+      return b;
+    }));
+  }
+  setTable(localStorage.getItem('table'));
+});
+
 const UI = {
   el(tag, className, text) {
     const node = document.createElement(tag);

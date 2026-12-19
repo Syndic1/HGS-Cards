@@ -60,13 +60,15 @@ async function fillPlayerHand(playerId, gameId, target, conn) {
 /** A player's hand, in the order the cards were dealt (stable between refreshes). */
 async function getPlayerHand(playerId) {
   const [rows] = await pool.execute(
-    `SELECT c.id, c.text FROM player_hand ph JOIN cards c ON c.id = ph.card_id
+    `SELECT c.id, c.text, d.name AS deck FROM player_hand ph
+     JOIN cards c ON c.id = ph.card_id JOIN decks d ON d.id = c.deck_id
      WHERE ph.player_id = ? ORDER BY ph.id`, [playerId]);
   return rows;
 }
 
 async function getCard(cardId) {
-  const [rows] = await pool.execute('SELECT id, text, pick FROM cards WHERE id = ?', [cardId]);
+  const [rows] = await pool.execute(
+    'SELECT c.id, c.text, c.pick, d.name AS deck FROM cards c JOIN decks d ON d.id = c.deck_id WHERE c.id = ?', [cardId]);
   return rows[0] || null;
 }
 

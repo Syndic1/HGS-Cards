@@ -91,7 +91,7 @@ incremental events, so reconnecting is the same as joining.
 
 `state`: `code`, `status` (`lobby`, `playing`, `finished`), `round`, `maxPoints`, `deckIds`,
 `players` (`id`, `name`, `score`, `isHost`, `isConnected`, `hasPlayed`), `you`, `hand`,
-`yourPlay`, and once a round exists `czarId`, `blackCard`, `phase` (`play`, `judge`, `result`),
+`yourPlay`, and once a round exists (every card carries `id`, `text` and its `deck` name) `czarId`, `blackCard`, `phase` (`play`, `judge`, `result`),
 plus `msLeft` while playing, `submissions` while judging (cards only, no names, in an order
 unrelated to who played) and `submissions` with names and `winnerId` in the result.
 

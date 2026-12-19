@@ -93,13 +93,27 @@
     for (const answer of fills.slice(parts.length - 1)) text.append(' ', fill(answer));
     node.append(text);
     if (card.pick > 1) node.append(el('span', 'pick', card.pick === 3 ? 'Draw 2, pick 3' : `Pick ${card.pick}`));
+    if (card.deck) node.append(deckInfo(card));
     return node;
+  }
+
+  /** The little "i" in a card's corner that says which deck it is from: hover it, or tap it on a phone. */
+  function deckInfo(card) {
+    const info = el('span', 'info', 'i');
+    info.dataset.deck = card.deck;
+    info.setAttribute('aria-label', `From the deck ${card.deck}`);
+    info.addEventListener('click', (e) => {
+      e.stopPropagation(); // a tap here is not a tap on the card
+      info.classList.toggle('open');
+    });
+    return info;
   }
 
   function whiteCard(card, tag = 'div') {
     const node = el(tag, 'card white');
     if (card.text.length > 70) node.classList.add('long');
     node.append(el('span', 'card-text', card.text));
+    if (card.deck) node.append(deckInfo(card));
     return node;
   }
 

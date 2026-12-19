@@ -174,19 +174,20 @@ async function submitCards(game, playerId, cardIds) {
   });
 }
 
-/** The round's plays as [{ playerId, playerName, cards: [{ id, text }] }], cards in play order. */
+/** The round's plays as [{ playerId, playerName, cards: [{ id, text, deck }] }], cards in play order. */
 async function getRoundSubmissions(gameId, roundNumber) {
   const [rows] = await pool.execute(
-    `SELECT rs.player_id, rs.card_id, c.text, p.name
+    `SELECT rs.player_id, rs.card_id, c.text, p.name, d.name AS deck
      FROM round_submissions rs
      JOIN cards c ON c.id = rs.card_id
+     JOIN decks d ON d.id = c.deck_id
      JOIN players p ON p.id = rs.player_id
      WHERE rs.game_id = ? AND rs.round_number = ?
      ORDER BY rs.player_id, rs.play_order`, [gameId, roundNumber]);
   const byPlayer = new Map();
   for (const row of rows) {
     if (!byPlayer.has(row.player_id)) byPlayer.set(row.player_id, { playerId: row.player_id, playerName: row.name, cards: [] });
-    byPlayer.get(row.player_id).cards.push({ id: row.card_id, text: row.text });
+    byPlayer.get(row.player_id).cards.push({ id: row.card_id, text: row.text, deck: row.deck });
   }
   return [...byPlayer.values()];
 }

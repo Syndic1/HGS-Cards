@@ -147,11 +147,32 @@ button.card { cursor: pointer; transition: transform .12s ease-out; }
 button.card:disabled { cursor: default; color: var(--ink); }
 button.card[aria-pressed="true"] { outline: 5px solid var(--marker); outline-offset: -1px; transform: translateY(-.5rem); }
 .order {
-  position: absolute; right: .55rem; bottom: .55rem;
+  position: absolute; left: .55rem; bottom: .55rem;
   width: 1.6rem; height: 1.6rem; border-radius: 50%;
   display: grid; place-items: center;
   background: var(--marker); color: var(--ink); font-size: .9rem;
 }
+
+/* Which deck a card is from. The label opens inside the card, because cards clip what leaves them. */
+.card:has(.info) { padding-bottom: 1.9rem; }
+.info {
+  position: absolute; right: .5rem; bottom: .45rem;
+  width: 1.15rem; height: 1.15rem; border-radius: 50%;
+  display: grid; place-items: center;
+  border: 1.5px solid currentColor; opacity: .5;
+  font-size: .72rem; font-weight: 800; font-style: italic; line-height: 1; cursor: help;
+}
+.info:hover, .info.open { opacity: 1; }
+.info::after {
+  content: attr(data-deck);
+  display: none;
+  position: absolute; right: 0; bottom: 140%;
+  width: max-content; max-width: 6.5rem; padding: .25em .5em; border-radius: 6px;
+  background: var(--ink); color: var(--paper);
+  font-size: .72rem; font-weight: 600; font-style: normal; line-height: 1.25; text-align: left;
+}
+.card.black .info::after { background: var(--paper); color: var(--ink); }
+.info:hover::after, .info.open::after { display: block; }
 
 /* ---------- home ---------- */
 
